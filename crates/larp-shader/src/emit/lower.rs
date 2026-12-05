@@ -2094,7 +2094,9 @@ pub fn set_host_rdna2(on: bool) {
 
 /// Whether a heap index that is not marked non-uniform is read as one value for the wave
 /// (`WaveReadLaneFirst`) before its handle is made ([`super::shader::Shader::heap_handle`]):
-/// on by default on [`set_host_rdna2`] hosts, else off; `LARP_HEAP_FIRST_LANE=0|1` overrides.
+/// on by default on AMD hosts (RDNA 2 needs it; RX 7000/9000 cards lost the device the same
+/// way in a few programs, and one got past it with it on), else off;
+/// `LARP_HEAP_FIRST_LANE=0|1` overrides.
 ///
 /// Why: AMD's Windows driver for RDNA 2 (amdxc64, GFX10.3) makes a wrong address from
 /// `createHandleFromHeap` with an index loaded per lane inside a pixel program's divergent
@@ -2108,10 +2110,23 @@ pub fn heap_first_lane() -> bool {
     match std::env::var("LARP_HEAP_FIRST_LANE").ok().as_deref().map(str::trim) {
         Some("1") => true,
         Some("0") => false,
-        _ => {
-            HOST_IS_AMD.load(std::sync::atomic::Ordering::Relaxed)
-                && HOST_RDNA2.load(std::sync::atomic::Ordering::Relaxed)
-        }
+        _ => HOST_IS_AMD.load(std::sync::atomic::Ordering::Relaxed),
+    }
+}
+
+/// Whether a pixel program's live-quad test (`quad_live`: helper lanes and quad reads ahead of a
+/// discard) is made: off by default on [`set_host_rdna2`] hosts, on elsewhere;
+/// `LARP_QUAD_LIVE=0|1` overrides. Off, the quad counts as live (as where the test cannot be
+/// made). Why: on AMD RDNA 2 under Windows, `createHandleFromHeap` inside the divergent code that
+/// test makes faulted even with a non-uniform index (a tester's measurements on an RX 6750 XT),
+/// and with heap indices read as one value ([`heap_first_lane`]) an RX 6800 XT still lost the
+/// device some seconds into the world.
+pub fn quad_live_on() -> bool {
+    match std::env::var("LARP_QUAD_LIVE").ok().as_deref().map(str::trim) {
+        Some("1") => true,
+        Some("0") => false,
+        // (on everywhere again: off on RDNA 2 left characters drawn as their hair alone)
+        _ => true,
     }
 }
 
@@ -6534,7 +6549,7 @@ impl<'a> Lower<'a> {
         }
         let t = self.s.m.bool(true);
         let at = self.def_block.get(&v).copied();
-        if !self.s.pixel || at != Some(self.cur_ir) {
+        if !self.s.pixel || at != Some(self.cur_ir) || !quad_live_on() {
             return Ok(t);
         }
         let whole = self.quad_whole.get_or_insert_with(|| quad_blocks(self.x.st));

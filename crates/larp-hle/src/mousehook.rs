@@ -127,7 +127,7 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
     // SAFETY: `after_code`'s return-address slot on the stack.
     unsafe { *slot = ret };
 
-    if is_radial_wheel_active() {
+    if !mnk::native_mouse_enabled() || is_radial_wheel_active() {
         return;
     }
     let (dx, dy) = mnk::take_mouse_delta_for_block(block as usize);
@@ -542,6 +542,9 @@ pub fn vehicle_seat() -> VehicleSeat {
 /// # Safety
 /// `base` is the mapped title image and no title thread runs yet.
 pub unsafe fn install(base: usize) {
+    // Only with mouse and keyboard on at the start (`LARP_MNK=1`): some players' games stopped
+    // at the start with the hooks of 2026.12.05-amd-4 placed for everyone (cause not known).
+    // Switched on later in the F10 menu, mouse and keyboard then has no 1:1 camera.
     if !mnk::enabled() {
         return;
     }
@@ -554,7 +557,7 @@ pub unsafe fn install(base: usize) {
         return;
     }
     READ_BASE.store(base, Ordering::Release);
-    if !mnk::native_mouse_enabled() {
+    if !mnk::native_mouse_allowed() {
         tracing::info!("mouse and keyboard: native mouse camera off (LARP_NATIVE_MOUSE=0)");
         return;
     }
@@ -580,4 +583,17 @@ pub unsafe fn install(base: usize) {
             tracing::warn!(error = %e, "mouse and keyboard: mouse camera hook not placed");
         }
     }
+}
+
+/// Upstream's direct mouse camera (`LARP_MOUSE_CAMERA=direct`, `gameinput::mouse`) is not
+/// used here: the camera hook above (mouse and keyboard, `LARP_MNK=1`) takes the mouse. These
+/// keep its callers as they were: no motion is taken, so the mouse turns the right stick.
+pub fn add_motion(_dx: i32, _dy: i32) {}
+
+/// See [`add_motion`].
+pub fn clear_motion() {}
+
+/// See [`add_motion`]: never live, so `gameinput::mouse` keeps the right stick.
+pub fn camera_live() -> bool {
+    false
 }
