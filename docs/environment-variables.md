@@ -44,6 +44,13 @@ Set these in `Larp\bin\launch.ps1` (or in your shell before running `larp.exe ru
 | `LARP_HDR_PAPER_WHITE` | `80..500` | `150` | SDR HUD / UI brightness in nits when `LARP_HDR=1`. |
 | `LARP_MFG_UNLOCKER` | `0`, `1` | `0` | Loads `winmm.dll` from `mfg\` before D3D12/NGX init to unlock DLSS Frame Gen on RTX 30-series GPUs. |
 | `LARP_MFG_UNLOCKER_DLL` | `<path>` | unset | Explicit path to MFGUnlocker `winmm.dll`. |
+| `LARP_FSR_PROXY` | `0`, `1` | `0` | Opt in to FidelityFX swap-chain pacing for FSR frame generation on supported SDR output. Takes effect at launch. |
+
+### Testing FidelityFX swap-chain pacing
+
+For the packaged launcher, add `$env:LARP_FSR_PROXY = '1'` in `bin\launch.ps1` after it clears inherited `LARP_*` variables and before it starts `larp.exe`.
+Start the game, then select FSR as the frame generator and 2× frame generation in F10. Check for `FSR proxy: AMD swap chain enabled` in the game log.
+The bracketed F9 rate uses the swap chain's presentation count while the proxy is generating FSR frames. Leave the variable unset or set it to `0` before launch to use the default presentation path.
 
 ### Mods, AMD Workarounds, Performance & Diagnostics
 | Variable | Values | Default | Description |

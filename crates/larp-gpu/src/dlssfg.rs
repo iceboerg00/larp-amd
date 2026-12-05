@@ -1361,6 +1361,7 @@ pub(crate) fn present(
     window: [u32; 2],
     format: DXGI_FORMAT,
     plain: bool,
+    mut proxy: Option<&mut crate::fsrfg::Proxy>,
 ) -> bool {
     let target = wanted();
     if target.1 == 0 && generated_each() == 0 {
@@ -1433,6 +1434,10 @@ pub(crate) fn present(
         }
     }
     let failed = &FAILED[generator.index()];
+    let use_proxy = proxy.is_some() && generator == Generator::Fsr && window == size;
+    if let Some(proxy) = proxy.as_deref_mut().filter(|_| !use_proxy) {
+        proxy.disable(p.swap_chain.as_raw());
+    }
     let picture = (size[0], size[1], format.0);
     let wanted = Made {
         generator,
@@ -1461,7 +1466,7 @@ pub(crate) fn present(
     let swap_chain = p.swap_chain.as_raw();
     let frame_ms = p.step.as_secs_f32() * 1000.0;
     let ran = p.run(host, |list| {
-        if feature.is_none() {
+        if !use_proxy && feature.is_none() {
             made = Some(make_feature(list, wanted).map(Arc::new));
             feature = made.clone().flatten();
         }
@@ -1490,7 +1495,30 @@ pub(crate) fn present(
                 D3D12_RESOURCE_STATE_COPY_DEST,
                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
             )]);
-            if let Some(feature) = &feature {
+            if let Some(proxy) = proxy.as_deref_mut().filter(|_| use_proxy) {
+                let [right, up, forward, position] = view.axes();
+                let frame = crate::fsrfg::Frame {
+                    swap_chain,
+                    depth: &inputs.copies.depth,
+                    vectors: &inputs.copies.vectors,
+                    picture: &pictures.kept,
+                    output: &pictures.generated[0],
+                    size,
+                    format,
+                    render: inputs.render,
+                    jitter: inputs.jitter,
+                    vectors_scale: inputs.vectors_scale,
+                    planes: inputs.planes,
+                    fov: inputs.fov,
+                    frame_ms,
+                    reset,
+                    position,
+                    up,
+                    right,
+                    forward,
+                };
+                failure = proxy.prepare(list, &frame, wanted.flags).err();
+            } else if let Some(feature) = &feature {
                 let to_write: Vec<_> = pictures
                     .generated
                     .iter()
@@ -1568,7 +1596,10 @@ pub(crate) fn present(
         give_up(generator, format_args!("a list of ours did not run"));
         return aside(p, failed);
     }
-    if feature.is_none() || failure.is_some() {
+    if (!use_proxy && feature.is_none()) || failure.is_some() {
+        if let Some(proxy) = proxy.as_deref_mut() {
+            proxy.disable(swap_chain);
+        }
         failed.fetch_add(1, Relaxed);
         if let Some(why) = failure {
             static SAID: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
@@ -1592,6 +1623,12 @@ pub(crate) fn present(
     p.failures = 0;
     p.anew = false;
     p.earlier = Some(view);
+    if use_proxy {
+        // Present one title frame. The FidelityFX swap chain calls the
+        // generator and schedules both outputs itself.
+        p.show(host, Shown::Kept);
+        return true;
+    }
     RESETS.fetch_add(u64::from(reset), Relaxed);
     GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
     // The first generated frame now; the others and the title's own at
