@@ -1326,6 +1326,17 @@ fn say_drained() {
 /// on AMD GPUs unless `LARP_AMD_GLASS_PREPASS=1`.
 const AMD_GLASS_PREPASS: &str = "cad3ecfdcdcf2a7d";
 
+/// Compute program of the first cutscene that removes the device on AMD
+/// (RX 6700 XT, RDNA 2): it picks a view slot from the title's data (a byte
+/// offset over 32, clamped to the title's slots) and samples it as a 2D
+/// texture, and the view in that slot makes the card read an address no
+/// resource ever had. Radeon GPU Detective names its `image_sample_lz` as the
+/// page fault, with no resource at the address in the run's whole timeline.
+/// Skipped automatically on AMD GPUs unless `LARP_AMD_CUTSCENE_COMPUTE=1`;
+/// with it left out the cutscene plays through. A workaround: the view the
+/// slot holds is not found yet.
+const AMD_CUTSCENE_COMPUTE: &str = "3e28ebd6128bd351";
+
 /// Shader hashes whose pipelines are skipped via `LARP_LEAVE_OUT=<hash>[,...]`.
 fn leave_out() -> &'static [String] {
     static HASHES: OnceLock<Vec<String>> = OnceLock::new();
@@ -1349,12 +1360,25 @@ fn amd_glass_left_out(shaders: &[Arc<Shader>]) -> bool {
     is_amd && shaders.iter().any(|s| s.hash.eq_ignore_ascii_case(AMD_GLASS_PREPASS))
 }
 
+fn amd_cutscene_left_out(shaders: &[Arc<Shader>]) -> bool {
+    static KEEP: OnceLock<bool> = OnceLock::new();
+    if *KEEP.get_or_init(|| std::env::var_os("LARP_AMD_CUTSCENE_COMPUTE").is_some_and(|v| v == "1")) {
+        return false;
+    }
+    static IS_AMD: OnceLock<bool> = OnceLock::new();
+    let is_amd = *IS_AMD.get_or_init(|| crate::host::host().is_some_and(|h| h.is_amd()));
+    is_amd && shaders.iter().any(|s| s.hash.eq_ignore_ascii_case(AMD_CUTSCENE_COMPUTE))
+}
+
 fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
     if !leave_out().is_empty() && shaders.iter().any(|s| leave_out().contains(&s.hash)) {
         return Some("named in LARP_LEAVE_OUT");
     }
     if amd_glass_left_out(shaders) {
         return Some("AMD amdxc64 breakable-glass prepass crash workaround (LARP_AMD_GLASS_PREPASS=1 keeps it)");
+    }
+    if amd_cutscene_left_out(shaders) {
+        return Some("AMD first-cutscene compute page fault workaround (LARP_AMD_CUTSCENE_COMPUTE=1 keeps it)");
     }
     None
 }

@@ -3,6 +3,17 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+- **AMD: device removed in the first cutscene** (exit -2005270523, page fault): compute program
+  `3e28ebd6128bd351` is left out on AMD cards (`LARP_AMD_CUTSCENE_COMPUTE=1` keeps it). It samples,
+  as a 2D texture, a view slot picked from the title's data, and the view there makes the card read
+  an address that no resource had in the whole run (Radeon GPU Detective: `image_sample_lz` as the
+  page fault suspect, no resource timeline at the address). A workaround, not the cause: which view
+  the slot holds is not found yet. Found and tested on an RX 6700 XT (RDNA 2); with it left out the
+  cutscene plays through.
+
 ## [2026.12.05-amd-4.2] – 2026-12-05
 
 Back to the base that worked: **2026.12.05-amd-3 with the RX 6000 fix of test build 3**. amd-4 and
