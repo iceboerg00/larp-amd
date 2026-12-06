@@ -84,6 +84,24 @@ fn entries() -> Option<PathBuf> {
     )
 }
 
+/// Keep only draw history in its own namespace. Preserve existing AMD blob paths.
+pub(crate) fn scoped() -> Option<PathBuf> {
+    static HISTORY: OnceLock<Option<PathBuf>> = OnceLock::new();
+    let dir = dir()?;
+    HISTORY.get_or_init(|| {
+        let identity = if crate::host::on_wine() {
+            format!("vkd3d-{}-{}", vkd3d_host()?, if crate::pix::capturing() { "pix" } else { "normal" })
+        } else {
+            crate::host::windows_pipeline_history()?
+        };
+        let path = dir.join("draw-history").join(identity);
+        std::fs::create_dir_all(&path)
+            .inspect_err(|error| tracing::warn!(%error, folder = %path.display(), "cannot create pipeline draw history"))
+            .ok()?;
+        Some(path)
+    }).clone()
+}
+
 /// Under vkd3d-proton, what it takes a cached blob by, as 16 hex digits:
 /// a hash of the blob header's version, vendor and device, its build, its
 /// shader interface key and the driver's cache UUID
