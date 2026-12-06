@@ -114,12 +114,63 @@ enum Kind {
     PresentEnd = 5,
 }
 
-struct Api {
+struct NvApi {
     /// The host device (it lives as long as the process), as NVAPI takes it.
     device: usize,
     set_sleep_mode: unsafe extern "C" fn(*mut c_void, *mut SleepMode) -> i32,
     sleep: unsafe extern "C" fn(*mut c_void) -> i32,
     marker: unsafe extern "C" fn(*mut c_void, *mut Marker) -> i32,
+}
+
+/// `IID_IAmdExtAntiLagApi`: `{44085fbe-e839-40c5-bf38-0ebc5ab4d0a6}`.
+const IID_AMD_EXT_ANTI_LAG_API: windows::core::GUID =
+    windows::core::GUID::from_u128(0x4408_5fbe_e839_40c5_bf38_0ebc5ab4d0a6);
+
+#[repr(C)]
+struct AmdAntiLagVtbl {
+    query_interface: unsafe extern "system" fn(*mut c_void, *const windows::core::GUID, *mut *mut c_void) -> i32,
+    #[allow(dead_code)]
+    add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+    #[allow(dead_code)]
+    release: unsafe extern "system" fn(*mut c_void) -> u32,
+    update_anti_lag_state: unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32,
+}
+
+/// `AmdAntiLagAPIData_v1` (32 bytes on x64).
+#[repr(C)]
+struct AmdAntiLagV1 {
+    ui_size: u32,
+    ui_version: u32,
+    e_mode: u32,
+    s_control_str: *const u8,
+    ui_control_str_length: u32,
+    max_fps: u32,
+}
+
+/// `AmdAntiLagAPIData_v2` (176 bytes on x64).
+#[repr(C)]
+struct AmdAntiLagV2 {
+    ui_size: u32,
+    ui_version: u32,
+    flags: u32,
+    ii_frame_idx: u64,
+    uii_reserved: [u64; 19],
+}
+
+const _: () = assert!(size_of::<AmdAntiLagV1>() == 32 && size_of::<AmdAntiLagV2>() == 176);
+
+const AMD_AL_SIGNAL_GET_USER_INPUT_IDX: u32 = 1 << 4;
+const AMD_AL_SIGNAL_END_OF_FRAME_IDX: u32 = 1 << 5;
+
+struct AmdAntiLag {
+    /// `IAmdExtAntiLagApi*` (lives as long as the host device / process).
+    iface: usize,
+    update: unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32,
+}
+
+enum Api {
+    Nvidia(NvApi),
+    AmdAntiLag(AmdAntiLag),
 }
 
 /// What the driver's low latency mode is asked to be.
@@ -152,6 +203,9 @@ pub fn status() -> String {
     let wanted = WANTED.load(Relaxed);
     if GIVEN.load(Relaxed) != wanted {
         return larp_core::i18n::text("status.reflex_next_frame").to_owned();
+    }
+    if ACTIVE.load(Relaxed) && matches!(API.get(), Some(Ok(Api::AmdAntiLag(_)))) {
+        return "AMD Anti-Lag 2 active.".to_owned();
     }
     match API.get() {
         Some(Err(why)) if wanted != Mode::Off as u8 => larp_core::i18n::format("status.not_there", &[why]),
@@ -191,7 +245,7 @@ fn give(wanted: u8) {
             }
             false
         }
-        Some(Ok(api)) => {
+        Some(Ok(Api::Nvidia(api))) => {
             let boost = wanted == Mode::Boost as u8;
             let mut mode = SleepMode {
                 version: version::<SleepMode>(),
@@ -220,12 +274,46 @@ fn give(wanted: u8) {
                 false
             }
         }
+        Some(Ok(Api::AmdAntiLag(amd))) => {
+            let mut v1 = AmdAntiLagV1 {
+                ui_size: size_of::<AmdAntiLagV1>() as u32,
+                ui_version: 1,
+                e_mode: u32::from(on),
+                s_control_str: std::ptr::null(),
+                ui_control_str_length: 0,
+                max_fps: 0,
+            };
+            // SAFETY: valid IAmdExtAntiLagApi pointer and AmdAntiLagAPIData_v1 struct.
+            let status = unsafe { (amd.update)(amd.iface as *mut c_void, (&mut v1 as *mut AmdAntiLagV1).cast()) };
+            if status != 0 {
+                tracing::warn!(status = format_args!("0x{status:08x}"), "Anti-Lag 2: IAmdExtAntiLagApi::UpdateAntiLagState refused the low latency mode");
+                false
+            } else if on {
+                tracing::info!(
+                    "Anti-Lag 2: AMD low latency mode on (IAmdExtAntiLagApi); the update thread sleeps before each game tick"
+                );
+                true
+            } else {
+                tracing::info!("Anti-Lag 2: AMD low latency mode off");
+                false
+            }
+        }
     };
     ACTIVE.store(active, Relaxed);
     GIVEN.store(wanted, Relaxed);
 }
 
 fn load() -> Result<Api, String> {
+    match load_nvidia() {
+        Ok(nv) => Ok(Api::Nvidia(nv)),
+        Err(nv_err) => match load_amd_antilag() {
+            Ok(amd) => Ok(Api::AmdAntiLag(amd)),
+            Err(amd_err) => Err(format!("{nv_err}; AMD Anti-Lag 2: {amd_err}")),
+        },
+    }
+}
+
+fn load_nvidia() -> Result<NvApi, String> {
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     let host = crate::host::host().ok_or("no host device")?;
     let name: Vec<u16> = "nvapi64.dll\0".encode_utf16().collect();
@@ -266,7 +354,44 @@ fn load() -> Result<Api, String> {
     if status != 0 {
         return Err(format!("NvAPI_Initialize: status {status}"));
     }
-    Ok(Api { device: host.device.as_raw() as usize, set_sleep_mode, sleep, marker })
+    Ok(NvApi { device: host.device.as_raw() as usize, set_sleep_mode, sleep, marker })
+}
+
+fn load_amd_antilag() -> Result<AmdAntiLag, String> {
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    let host = crate::host::host().ok_or("no host device")?;
+    let raw_dev = host.device.as_raw();
+    let mut iface: *mut c_void = std::ptr::null_mut();
+    let mut hr: i32 = -1;
+
+    let name: Vec<u16> = "amdxc64.dll\0".encode_utf16().collect();
+    // SAFETY: a terminated name.
+    let module = unsafe { LoadLibraryW(name.as_ptr()) };
+    if !module.is_null() {
+        // SAFETY: loaded module and terminated export name.
+        if let Some(create_fn) = unsafe { GetProcAddress(module, c"AmdExtD3DCreateInterface".as_ptr().cast()) } {
+            type CreateFn = unsafe extern "system" fn(*mut c_void, *const windows::core::GUID, *mut *mut c_void) -> i32;
+            // SAFETY: AmdExtD3DCreateInterface signature from AMD AGS/driver ABI.
+            let create: CreateFn = unsafe { std::mem::transmute(create_fn) };
+            hr = unsafe { create(raw_dev, &IID_AMD_EXT_ANTI_LAG_API, &mut iface) };
+        }
+    }
+
+    if hr != 0 || iface.is_null() {
+        iface = std::ptr::null_mut();
+        // SAFETY: raw_dev is a valid ID3D12Device COM interface pointer (slot 0 is QueryInterface).
+        let vtbl = unsafe { *(raw_dev as *const *const AmdAntiLagVtbl) };
+        hr = unsafe { ((*vtbl).query_interface)(raw_dev, &IID_AMD_EXT_ANTI_LAG_API, &mut iface) };
+    }
+
+    if hr != 0 || iface.is_null() {
+        return Err(format!("IAmdExtAntiLagApi unavailable (HRESULT 0x{hr:08x})"));
+    }
+
+    // SAFETY: iface is a valid IAmdExtAntiLagApi COM interface pointer.
+    let vtbl = unsafe { *(iface as *const *const AmdAntiLagVtbl) };
+    let update = unsafe { (*vtbl).update_anti_lag_state };
+    Ok(AmdAntiLag { iface: iface as usize, update })
 }
 
 /// The counter the frames' numbers come from (the first is 1).
@@ -319,10 +444,24 @@ static NOT_BEGUN: AtomicU64 = AtomicU64::new(0);
 static NOT_RUN: AtomicU64 = AtomicU64::new(0);
 static REFUSED: AtomicU64 = AtomicU64::new(0);
 
-fn mark(api: &Api, frame: u64, kind: Kind) {
+fn mark(api: &NvApi, frame: u64, kind: Kind) {
     let mut marker = Marker { version: version::<Marker>(), frame, kind: kind as u32, reserved0: 0, reserved: [0; 56] };
     // SAFETY: the host device and a structure of the version it names.
     if unsafe { (api.marker)(api.device as *mut c_void, &mut marker) } != 0 {
+        REFUSED.fetch_add(1, Relaxed);
+    }
+}
+
+fn mark_amd(amd: &AmdAntiLag, frame: u64, flags: u32) {
+    let mut v2 = AmdAntiLagV2 {
+        ui_size: size_of::<AmdAntiLagV2>() as u32,
+        ui_version: 2,
+        flags,
+        ii_frame_idx: frame,
+        uii_reserved: [0; 19],
+    };
+    // SAFETY: valid IAmdExtAntiLagApi pointer and AmdAntiLagAPIData_v2 struct.
+    if unsafe { (amd.update)(amd.iface as *mut c_void, (&mut v2 as *mut AmdAntiLagV2).cast()) } != 0 {
         REFUSED.fetch_add(1, Relaxed);
     }
 }
@@ -334,8 +473,12 @@ pub fn tick_begin() {
     {
         let _zone = larp_tracy::zone!("Reflex: the driver's sleep before the game tick");
         let before = Instant::now();
-        // SAFETY: the host device.
-        if unsafe { (api.sleep)(api.device as *mut c_void) } != 0 {
+        // SAFETY: the host device or IAmdExtAntiLagApi interface.
+        let rc = match api {
+            Api::Nvidia(nv) => unsafe { (nv.sleep)(nv.device as *mut c_void) },
+            Api::AmdAntiLag(amd) => unsafe { (amd.update)(amd.iface as *mut c_void, std::ptr::null_mut()) },
+        };
+        if rc != 0 {
             REFUSED.fetch_add(1, Relaxed);
         }
         let slept = before.elapsed().as_micros() as u64;
@@ -345,16 +488,19 @@ pub fn tick_begin() {
     }
     let frame = number();
     TICK.store(frame, Relaxed);
-    mark(api, frame, Kind::SimulationStart);
+    match api {
+        Api::Nvidia(nv) => mark(nv, frame, Kind::SimulationStart),
+        Api::AmdAntiLag(amd) => mark_amd(amd, frame, AMD_AL_SIGNAL_GET_USER_INPUT_IDX),
+    }
 }
 
 /// The game tick [`tick_begin`] opened has returned.
 pub fn tick_end() {
     let frame = TICK.swap(0, Relaxed);
     if frame != 0
-        && let Some(api) = api()
+        && let Some(Api::Nvidia(nv)) = api()
     {
-        mark(api, frame, Kind::SimulationEnd);
+        mark(nv, frame, Kind::SimulationEnd);
     }
 }
 
@@ -400,7 +546,9 @@ pub(crate) fn submit_begin() {
         submitting.current = Some(frame);
         frame.0
     };
-    mark(api, frame, Kind::SubmitStart);
+    if let Api::Nvidia(nv) = api {
+        mark(nv, frame, Kind::SubmitStart);
+    }
 }
 
 /// The title presents: the frame its submission ends and its present
@@ -409,17 +557,24 @@ pub(crate) fn present_begin() -> u64 {
     let Some(api) = api() else { return 0 };
     let (frame, ticked) = submitting().current.take().unwrap_or_else(|| (number(), false));
     if ticked { &OF_A_TICK } else { &OF_THEIR_OWN }.fetch_add(1, Relaxed);
-    mark(api, frame, Kind::SubmitEnd);
-    mark(api, frame, Kind::PresentStart);
+    match api {
+        Api::Nvidia(nv) => {
+            mark(nv, frame, Kind::SubmitEnd);
+            mark(nv, frame, Kind::PresentStart);
+        }
+        Api::AmdAntiLag(amd) => {
+            mark_amd(amd, frame, AMD_AL_SIGNAL_END_OF_FRAME_IDX);
+        }
+    }
     frame
 }
 
 /// The present [`present_begin`] opened has been made.
 pub(crate) fn present_end(frame: u64) {
     if frame != 0
-        && let Some(api) = api()
+        && let Some(Api::Nvidia(nv)) = api()
     {
-        mark(api, frame, Kind::PresentEnd);
+        mark(nv, frame, Kind::PresentEnd);
     }
 }
 
@@ -428,10 +583,15 @@ pub(crate) fn line() {
     if !ACTIVE.load(Relaxed) {
         return;
     }
+    let name = match API.get() {
+        Some(Ok(Api::AmdAntiLag(_))) => "Anti-Lag 2",
+        _ => "Reflex",
+    };
     let sleeps = SLEEPS.swap(0, Relaxed);
     let slept = SLEPT_US.swap(0, Relaxed);
     tracing::debug!(
-        "Reflex since the last line: {} sleeps before a game tick, {:.1} ms on average, the longest {:.1} ms; presents with a tick's frame number {} and with one of their own {}; built frames the render thread did not begin {} and posted ones the submit thread did not {}; calls refused {}",
+        "{} since the last line: {} sleeps before a game tick, {:.1} ms on average, the longest {:.1} ms; presents with a tick's frame number {} and with one of their own {}; built frames the render thread did not begin {} and posted ones the submit thread did not {}; calls refused {}",
+        name,
         sleeps,
         slept as f64 / 1e3 / sleeps.max(1) as f64,
         LONGEST_US.swap(0, Relaxed) as f64 / 1e3,
