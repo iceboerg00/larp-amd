@@ -1,0 +1,4 @@
+The scripts of the release package. To make the package: build larp.exe (build-larp.cmd), then copy this
+folder and add to bin\: larp.exe and shader-replace\ (target\release\larp.exe, target\shader-replace\
+of the same build), dlss\ (nvngx_dlss.dll, nvngx_dlssd.dll, nvngx_dlssg.dll), fsr\ (AMD FidelityFX
+dx12 DLLs), D3D12\ (Agility SDK), SDL3.dll and the MSVC runtime DLLs, as in larp-amd 4.5's package.
