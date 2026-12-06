@@ -30,6 +30,35 @@ Use this guide to diagnose any startup error, exit code, or mid-game crash in se
   - Delete `Larp\cache` after updating drivers or `larp.exe`.
   - In `options.ini`, set `stream_budget = 2500` (for 8–12 GB cards) to prevent VRAM eviction hangs during world entry.
 
+### A2. RX 6000 (RDNA 2) on 8 GiB: what a clean run of the world looks like
+
+`v2026.12.06-amd-4.3-test1`, Radeon RX 6600 XT 8 GiB (gfx1031), Adrenalin `32.0.21045.29003`,
+Ryzen 5 5600, 32 GiB, Windows 11, `series-s.cmd` with `1920x1080` FSR Quality, Frame Generation off
+for most of the run and **FSR 2x on and off three times inside the game**.
+
+- **No `device removed` at all.** The world streamed for 8 minutes with **10 055–11 220 draws a
+  frame** (the RX 6650 XT report in
+  [#64](https://github.com/iceboerg00/larp-amd/issues/64) sees the same order of magnitude) and the
+  run ended with the window closing, not with a crash. `crashes.log` was not touched.
+- **VRAM does reach the 8 GiB line.** The card's dedicated use peaked at **8 019 MB** with the
+  frame at `5 fps / 187.9 ms` for that instant, then came back. `stream_budget = default` (the
+  title's own Series S budget of 3 977 MB of streamed textures) is what let it get there: for an
+  8 GiB card start at **`stream_budget = 2400`** and raise it only if F9 shows the VRAM row with
+  headroom.
+- **What the CPU costs, not the GPU.** In the world with the pipeline queue at zero (`0 being
+  made`, `0 dropped`, `0 indirect`): `12.2 fps, 81.9 ms/frame (6.9 ms preparing; 7.0 ms on the
+  GPU), 7 425 draws/frame`. Two thirds of the frame is on the title's side with several thousand
+  draws a frame on this CPU, so `pipeline_wait` is not what is slow there.
+- **`settings.ini` values the layer refuses** are said in `play.log` as
+  `` `off` is not a value of bvh_quality (default, low, medium, high, ultra), ignored `` and
+  `` `on` is not a value of upscaler_sharpening (default, off, 0.1 … 1), ignored ``. Write
+  `bvh_quality = low` (there is no `off`) and a number from `0.1` to `1` for the sharpening;
+  `off` for the upscaler itself is `upscaler = off`.
+- **Breakable-glass prepass.** Seven pipelines are skipped on AMD by default
+  (`pipeline: left out … AMD amdxc64 breakable-glass prepass crash workaround`); that is the
+  `LARP_AMD_GLASS_PREPASS` workaround (see `docs/environment-variables.md`) and not a fault of the
+  RX 6000 run.
+
 ### B. `exit -1073741819` (`0xC0000005`) on AMD RX 9060 XT / RX 9070 / RX 9070 XT
 - **Cause:** AMD's `amdxc64.dll` shader compiler had two null-pointer crashes on RDNA 3/4 drivers:
   1. When a buffer's `getDimensions` size query shared a uniform heap handle with the buffer's loads.

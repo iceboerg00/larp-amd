@@ -3,6 +3,14 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Documentation
+- Troubleshooting: a clean run of `2026.12.06-amd-4.3-test1` on an RX 6600 XT (RDNA 2, 8 GiB) with
+  10 055–11 220 draws a frame and no `device removed`, the VRAM peak at 8 019 MB on the Series S
+  profile, the `12.2 fps` world frame whose 82 ms are two thirds outside the GPU, and the
+  `settings.ini` values the layer refuses (`bvh_quality = off`, `upscaler_sharpening = on`).
+
 ## [2026.12.06-amd-4.3-test1] – 2026-12-06 (pre-release)
 
 Test build for AMD Radeon RX 6000 (RDNA 2), on top of 2026.12.05-amd-4.2. Shader recompile: yes.
