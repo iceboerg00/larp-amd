@@ -13464,7 +13464,31 @@ impl Host {
             })
             .collect();
         let own = (desc.Width as u32, desc.Height);
-        let (width, height) = over.iter().fold(own, |(w, h), plane| (w.max(plane.2), h.max(plane.3)));
+        let largest = over.iter().fold(own, |(w, h), plane| (w.max(plane.2), h.max(plane.3)));
+        // The swap chain has the window's size (`LARP_WINDOW_SIZED=0`: the
+        // largest plane's, as before): a buffer of another size is scaled by
+        // the compositor, every picture is drawn at a size the screen does
+        // not show (the title's interface is 3840x2160, for the console's
+        // display mode), and the window cannot be flipped to the screen
+        // directly (no variable refresh). The planes are drawn scaled into it.
+        let window_sized = {
+            static ON: OnceLock<bool> = OnceLock::new();
+            *ON.get_or_init(|| std::env::var("LARP_WINDOW_SIZED").map_or(true, |v| v.trim() != "0"))
+        };
+        let (width, height) = if window_sized {
+            match shown_client_size() {
+                Some([w, h]) => (w, h),
+                // No window yet, or one minimized: the size there is.
+                None => self
+                    .presenter
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .map_or(largest, |p| (p.width, p.height)),
+            }
+        } else {
+            largest
+        };
         // The first plane is copied where it has the picture's size and no
         // exposure adjustment is active; otherwise it is drawn through `planes`.
         let whole = own == (width, height)
