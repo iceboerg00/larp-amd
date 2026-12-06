@@ -12610,7 +12610,11 @@ impl Host {
             *ON.get_or_init(|| std::env::var("LARP_WINDOW_SIZED").map_or(true, |v| v.trim() != "0"))
         };
         let (width, height) = if window_sized {
-            match shown_client_size() {
+            match shown_client_pixels() {
+                // Never more pixels than the largest plane: a window larger
+                // than the title's interface (a 5K screen) is scaled up by the
+                // compositor as before, at no more cost to the card.
+                Some([w, h]) if u64::from(w) * u64::from(h) > u64::from(largest.0) * u64::from(largest.1) => largest,
                 Some([w, h]) => (w, h),
                 // No window yet, or one minimized: the size there is.
                 None => self
@@ -12968,6 +12972,41 @@ pub(crate) fn shown_client_size() -> Option<[u32; 2]> {
     let w = (rc.right - rc.left).max(0) as u32;
     let h = (rc.bottom - rc.top).max(0) as u32;
     (w > 0 && h > 0).then_some([w, h])
+}
+
+/// The client area of the window the swap chain presents into in the
+/// monitor's own pixels, asked as a thread that knows each monitor's DPI (as
+/// [`shown_dpi`]): a process that declared no DPI awareness is told a client
+/// area scaled down by the display scale (1707x960 for 2560x1440 at 150%),
+/// and a swap chain of that size would be stretched up by the compositor.
+/// The larger of the two answers, should a host scale neither.
+fn shown_client_pixels() -> Option<[u32; 2]> {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn SetThreadDpiAwarenessContext(context: isize) -> isize;
+    }
+    /// `DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2`.
+    const PER_MONITOR: isize = -4;
+    let plain = shown_client_size()?;
+    let hwnd = HWND(SHOWN_IN.load(Ordering::Acquire) as *mut _);
+    let mut rc = RECT::default();
+    // SAFETY: plain queries of a window of this process; the thread's
+    // context is put back as it was.
+    let aware = unsafe {
+        let was = SetThreadDpiAwarenessContext(PER_MONITOR);
+        let sized = GetClientRect(hwnd, &mut rc);
+        if was != 0 {
+            SetThreadDpiAwarenessContext(was);
+        }
+        sized.is_ok()
+    };
+    let w = (rc.right - rc.left).max(0) as u32;
+    let h = (rc.bottom - rc.top).max(0) as u32;
+    if aware && u64::from(w) * u64::from(h) > u64::from(plain[0]) * u64::from(plain[1]) {
+        Some([w, h])
+    } else {
+        Some(plain)
+    }
 }
 
 /// The DPI of the monitor the picture's window is on, and the height of the
