@@ -193,6 +193,19 @@ static REVISIONS_KEY: OnceLock<[u8; 32]> = OnceLock::new();
 /// are not among them, each program's key takes its own, [`cached`]) with
 /// this file's code likewise (the entries' encoding,
 /// `LARP_SHADER_CACHE_SOURCE` from `build.rs`): [`keyed_by`].
+/// This translator's key ([`build`]) as hex: what a precompile filled the
+/// cache for, to be the same as the run's (ported from larp-dilih).
+pub(crate) fn key_hex() -> String {
+    build().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Translates `container` into the cache if it is not there (`larp
+/// precompile` over the game's files); whether it translates.
+pub fn translate_into_cache(container: &[u8]) -> bool {
+    crate::descriptor::host::probe_view_limit();
+    host_shader(container).is_ok()
+}
+
 fn build() -> &'static [u8; 32] {
     static BUILD: OnceLock<[u8; 32]> = OnceLock::new();
     BUILD.get_or_init(|| {
@@ -369,6 +382,15 @@ fn spot_check(id: &'static str, container: &[u8], kept: &[u8]) {
 pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
     let translate = |c: &[u8]| larp_shader::emit::translate(c).map_err(|e| e.to_string());
     translation(container, "shader.dxil", translate)
+}
+
+/// The conservative translation (`larp_shader::emit::translate_conservative`), for the retry
+/// after the host refused a compute program's pipeline: an entry of its own (ported from
+/// larp-dilih 1.1).
+pub(crate) fn host_shader_conservative(container: &[u8]) -> Result<HostShader, String> {
+    let translate = |c: &[u8]| larp_shader::emit::translate_conservative(c).map_err(|e| e.to_string());
+    // (Its own entry; whether the host's waves are of one size is in the translator's key.)
+    translation(container, "shader-conservative.dxil", translate)
 }
 
 /// The quad mask variant of a pixel program's translation

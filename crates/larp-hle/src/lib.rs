@@ -31,7 +31,10 @@ macro_rules! assert_layout {
 pub mod firstperson;
 mod host;
 pub mod modules;
-pub mod mousehook;
+/// The mouse's 1:1 look, and its cursor on the title's menus and map (Gimzzy larp 2.0.0's, from Darner).
+pub mod mouselook;
+/// The local player's seat and the vehicle camera's auto-centre (Gimzzy larp 2.0.0's).
+pub mod vehicle;
 mod registry;
 pub mod rainrange;
 pub mod runtime;
@@ -41,6 +44,7 @@ pub use host::HostPolicy;
 pub use registry::{HleExport, HleModule, registry};
 pub use larp_gpu::bvh;
 pub use larp_gpu::cardmem;
+pub use larp_gpu::cpus;
 pub use larp_gpu::cardzones;
 pub use larp_gpu::dlss;
 pub use larp_gpu::dlssfg;

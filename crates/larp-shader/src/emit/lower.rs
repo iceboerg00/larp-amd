@@ -2247,6 +2247,47 @@ pub fn set_host_max_wave(lanes: u32) {
     HOST_MAX_WAVE.store(lanes, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// The narrowest wave the host GPU runs (0: not known); see [`set_host_min_wave`].
+/// (Ported from larp-dilih 1.1, with [`pin_droppable`] and [`with_unpinned`].)
+static HOST_MIN_WAVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The host GPU's `WaveLaneCountMin`: with [`set_host_max_wave`], whether every host wave has
+/// one size ([`pin_droppable`]).
+pub fn set_host_min_wave(lanes: u32) {
+    HOST_MIN_WAVE.store(lanes, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether a `WaveSize(n)` pin says nothing the host does not do anyway: every wave it runs
+/// has `n` lanes. Such a pin may be left out ([`with_unpinned`]).
+pub fn pin_droppable(n: u32) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    waves_fixed_at(HOST_MIN_WAVE.load(Relaxed), HOST_MAX_WAVE.load(Relaxed), n)
+}
+
+fn waves_fixed_at(min: u32, max: u32, n: u32) -> bool {
+    n != 0 && min == n && max == n
+}
+
+thread_local! {
+    /// See [`with_unpinned`].
+    static UNPINNED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with the wave-size pin left out of compute programs where the host's waves are
+/// all of that size anyway ([`pin_droppable`]): the retry after the host refused a program's
+/// pipeline (`super::translate_conservative`). Everything else is translated as before.
+pub(super) fn with_unpinned<R>(f: impl FnOnce() -> R) -> R {
+    let was = UNPINNED.replace(true);
+    let r = f();
+    UNPINNED.set(was);
+    r
+}
+
+/// Whether [`with_unpinned`] holds on this thread.
+pub(super) fn unpinned_on() -> bool {
+    UNPINNED.get()
+}
+
 thread_local! {
     /// See [`take_needs`].
     static NEEDS: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };

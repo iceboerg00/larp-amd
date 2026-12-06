@@ -681,10 +681,45 @@ pub(crate) fn save_soon() {
 
 /// At the end (`end_title`): waits up to 2 s for the
 /// writer's queue to be written, then says the counts.
+/// The folder this host's entries are in (`None` without a cache folder).
+/// For `larp precompile` (ported from larp-dilih).
+pub(crate) fn folder() -> Option<PathBuf> {
+    entries()
+}
+
+/// Waits until the writer's queue is written, however long (`larp
+/// precompile`), and says the counts.
+pub(crate) fn flush() {
+    while COUNTS.queue.load(Relaxed) > 0 {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    say("the end of a precompile");
+}
+
 pub(crate) fn end() {
+    // Up to 10 s while the queue still shrinks (2 s with no entry written
+    // ends the wait): a run that compiled much in its last minute lost the
+    // entries still queued after 2 s, and the next run compiled them again.
+    const MOST: Duration = Duration::from_secs(10);
+    const STALLED: Duration = Duration::from_secs(2);
     let began = Instant::now();
-    while COUNTS.queue.load(Relaxed) > 0 && began.elapsed() < Duration::from_secs(2) {
+    let mut last = (COUNTS.queue.load(Relaxed), Instant::now());
+    while COUNTS.queue.load(Relaxed) > 0 && began.elapsed() < MOST {
+        let queued = COUNTS.queue.load(Relaxed);
+        if queued < last.0 {
+            last = (queued, Instant::now());
+        } else if last.1.elapsed() >= STALLED {
+            break;
+        }
         std::thread::sleep(Duration::from_millis(10));
+    }
+    let left = COUNTS.queue.load(Relaxed);
+    if left > 0 {
+        tracing::warn!(
+            left,
+            waited_ms = began.elapsed().as_millis() as u64,
+            "pipeline blobs: entries still queued at the end are not kept (the next run compiles them again)"
+        );
     }
     say("the end");
 }

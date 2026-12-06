@@ -1,0 +1,245 @@
+# Starts the game with the program in this folder, in its window, and waits for it to end. Started by
+# series-x.cmd (the game sees an Xbox Series X), series-s.cmd (which passes -SeriesS) and the launcher's
+# Start buttons; -Intro keeps the game's intro video.
+#
+# The game's folder is read from game-dir.txt (the launcher's Setup tab or configure.cmd writes it), the
+# options from options.ini, the keys from bindings.ini, all in the package's folder, at each launch. The
+# shader cache, the game's saves and settings, and the log stay there too: cache\, data\, logs\play.log
+# (written anew at each launch).
+param([switch]$Intro, [switch]$SeriesS)
+$ErrorActionPreference = 'Stop'
+$bin = $PSScriptRoot
+$here = Split-Path -Parent $bin
+
+$gameFile = Join-Path $here 'game-dir.txt'
+if (-not (Test-Path $gameFile)) { throw 'no game-dir.txt: open launcher.cmd and choose the game folder on its Setup tab (or run configure.cmd)' }
+$gameDir = (Get-Content $gameFile -TotalCount 1).Trim()
+$title = Join-Path $gameDir 'game_scarlett_master.exe'
+if (-not (Test-Path $title)) { throw "no game at ${title}: choose the game folder again on the launcher's Setup tab" }
+
+# options.ini: `key = value` lines, `;` starts a comment. A key left out keeps its default here.
+# Each option: default, the values it takes (a regex), and what to say when it is not one of them.
+$hex = '[0-9a-f]{16}'
+$spec = [ordered]@{
+    # 4.5's
+    frame_rate      = @('60', '^(30|40|60)$', '30, 40 or 60')
+    stream_budget   = @('default', '^(default|[1-9][0-9]{0,6})$', 'default or a number of MB (as 2000)')
+    wave_lanes      = @('default', '^(default|32|64)$', 'default, 32 or 64')
+    darner_mouse    = @('off', '^(off|on)$', 'off or on')
+    fsr_fg_version  = @('default', '^(default|3\.1|4\.0)$', 'default, 3.1 or 4.0')
+    gpu_debug       = @('off', '^(off|on)$', 'off or on')
+    mesh_counts     = @('default', '^(default|exact)$', 'default or exact')
+    heap_first_lane = @('default', '^(default|on|off)$', 'default, on or off')
+    audio_gain      = @('default', '^(default|[0-4](\.[0-9]+)?)$', 'default or a number from 0 to 4 (as 0.5)')
+    audio_reverb    = @('on', '^(on|off)$', 'on or off')
+    byte_views      = @('default', '^(default|off)$', 'default or off')
+    shader_replace  = @('on', '^(on|off)$', 'on or off')
+    pipeline_wait   = @('full', '^(full|[1-9][0-9]?)$', 'full or a number of milliseconds (as 8)')
+    cpu_cores       = @('fast', '^(fast|free|title)$', 'fast, free or title')
+    compile_threads = @('default', '^(default|low|medium|high|max|[1-9]|[12][0-9]|3[0-2])$', 'default, max or a number from 1 to 32')
+    leave_out       = @('none', "^(none|$hex(,$hex)*)$", 'none or shader hashes of 16 hex digits separated by commas')
+    fg_hudless      = @('off', '^(off|on)$', 'off or on')
+    heap_nonuniform = @('default', "^(default|off|on|(default,)?$hex(,$hex)*)$", 'default, on, off or shader hashes')
+    no_live_quads   = @('default', "^(default|off|all|$hex(,$hex)*)$", 'default, off, all or shader hashes')
+    amd_leave_out   = @('default', "^(default|off|on|((default|on),)?$hex(,$hex)*)$", 'default, off, on or shader hashes')
+    defer_discards  = @('off', '^(off|on)$', 'off or on')
+    pipeline_hold   = @('all', '^(all|drawn)$', 'all or drawn')
+    fg_proxy        = @('on', '^(off|on)$', 'off or on')
+    antilag2        = @('menu', '^(menu|off|on)$', 'menu, off or on')
+    xess_fg         = @('off', '^(off|2|3|4)$', 'off, 2, 3 or 4')
+    # this package's
+    resolution      = @('default', '^(default|monitor|[1-9][0-9]{2,4}x[1-9][0-9]{2,4})$', 'default, monitor or a size as 3440x1440')
+    borderless      = @('menu', '^(menu|on|off)$', 'menu, on or off')
+    prompts         = @('auto', '^(auto|xbox|playstation|keys)$', 'auto, xbox, playstation or keys')
+    vehicle_camera  = @('menu', '^(menu|on|auto|off)$', 'menu, on, auto or off')
+    frame_cap       = @('auto', '^(auto|off|[1-9][0-9]{1,2}(\.[0-9]+)?)$', 'auto, off or a number of frames a second')
+    precompile      = @('on', '^(on|off)$', 'on or off')
+    streamline      = @('on', '^(on|off)$', 'on or off')
+    compile_async   = @('on', '^(on|off)$', 'on or off')
+    cull_first      = @('on', '^(on|off)$', 'on or off')
+    threads_auto    = @('on', '^(on|off)$', 'on or off')
+    opt_fast_heap_tables = @('on', '^(on|off)$', 'on or off')
+    opt_copy_batch  = @('on', '^(on|off)$', 'on or off')
+    opt_view_mirror = @('on', '^(on|off)$', 'on or off')
+    opt_list_reuse  = @('on', '^(on|off)$', 'on or off')
+    opt_release_held = @('on', '^(on|off)$', 'on or off')
+    opt_window_clip = @('on', '^(on|off)$', 'on or off')
+}
+# Options earlier packages wrote that no longer do anything: read and passed over.
+$gone = @('opt_null_skip')
+$ini = Join-Path $here 'options.ini'
+$opt = @{}
+foreach ($k in $spec.Keys) { $opt[$k] = $spec[$k][0] }
+if (Test-Path $ini) {
+    foreach ($line in Get-Content $ini) {
+        $t = ($line -replace '[;#].*$', '').Trim()
+        if (-not $t) { continue }
+        $k, $v = $t -split '=', 2 | ForEach-Object { $_.Trim().ToLowerInvariant() }
+        if ($k -in $gone) { continue }
+        if ($null -eq $v -or -not $spec.Contains($k)) { throw "${ini}: not an option: $line" }
+        if ($v -notmatch $spec[$k][1]) { throw "${ini}: $k is $($spec[$k][2]), not $v" }
+        $opt[$k] = $v
+    }
+}
+
+# Intel XeSS frame generation: Intel's own SDK release, fetched once into bin\xess when xess_fg asks for it
+# (pinned and checked against its SHA-256; not shipped: Intel's licence, and 77 MB). Only its two DLLs and the licence.
+$XessUrl = 'https://github.com/intel/xess/releases/download/v3.0.2/XeSS_SDK_3.0.2.zip'
+$XessSha = '88B8A373F30E33F3558A77A93E634F11B8132FC3047EA1A8EDEEAD32B8471990'
+function Get-Xess {
+    $dir = Join-Path $bin 'xess'
+    if ((Test-Path (Join-Path $dir 'libxess_fg.dll')) -and (Test-Path (Join-Path $dir 'libxell.dll'))) { return $true }
+    $tmp = Join-Path $env:TEMP "larp-xess-$(Get-Random)"
+    try {
+        New-Item -ItemType Directory -Force $tmp, $dir | Out-Null
+        $zip = Join-Path $tmp 'xess.zip'
+        Write-Host "Intel XeSS: downloading Intel's SDK once (77 MB) from github.com/intel/xess ..."
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $ProgressPreference = 'SilentlyContinue'
+        Invoke-WebRequest $XessUrl -OutFile $zip -UseBasicParsing -TimeoutSec 900
+        if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $XessSha) { throw 'the download is not Intel''s file (hash mismatch)' }
+        Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $tmp 'x')
+        foreach ($f in 'libxess_fg.dll', 'libxell.dll') { Copy-Item -LiteralPath (Join-Path $tmp "x\bin\$f") $dir -Force }
+        Copy-Item -LiteralPath (Join-Path $tmp 'x\LICENSE.txt') (Join-Path $dir 'LICENSE-XeSS.txt') -Force
+        $true
+    } catch {
+        Write-Host "Intel XeSS: not downloaded ($($_.Exception.Message)); this run uses the frame generation of F10."
+        $false
+    } finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue } }
+}
+$xess = $opt['xess_fg'] -ne 'off' -and (Get-Xess)
+
+# The output size. "monitor": the primary monitor's own size, in real pixels (not scaled by Windows' text size).
+$resolution = $opt['resolution']
+if ($resolution -eq 'monitor') {
+    try {
+        Add-Type -Namespace LarpLaunch -Name Dpi -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
+        [void][LarpLaunch.Dpi]::SetProcessDPIAware()
+        Add-Type -AssemblyName System.Windows.Forms
+        $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $resolution = "$($b.Width)x$($b.Height)"
+    } catch { $resolution = 'default' }
+}
+# The title's own sizes; any other (ultrawide, 16:10) is listed in place of one of its modes, as a Series X only.
+$listed = @('3840x2160', '2560x1440', '1920x1080', '1664x936', '1280x720')
+if ($resolution -ne 'default' -and $resolution -notin $listed) {
+    if ($SeriesS) {
+        Write-Host "resolution: $resolution needs the Xbox Series X (series-x.cmd); this run keeps the game's setting"
+        $resolution = 'default'
+    } else {
+        $w, $h = $resolution -split 'x' | ForEach-Object { [double]$_ }
+        Write-Host ("resolution: {0} ({1:N2}:1); the interface stays 16:9 in the middle" -f $resolution, ($w / $h))
+    }
+}
+
+# Only these switches: none taken over from the shell this is started in.
+Get-ChildItem env:LARP_* | ForEach-Object { Remove-Item "env:$($_.Name)" }
+$env:LARP_CACHE_DIR = Join-Path $here 'cache'
+$env:LARP_DATA_DIR = Join-Path $here 'data'
+$env:LARP_FRAME_RATE = $opt['frame_rate']
+$env:LARP_DLSS_PATH = Join-Path $bin 'dlss'
+$env:LARP_FSR_PATH = Join-Path $bin 'fsr'
+if ($opt['wave_lanes'] -ne 'default') { $env:LARP_HOST_MAX_WAVE = $opt['wave_lanes'] }
+# Mouse and keyboard: Gimzzy's (keys, sensitivity and sprint from bindings.ini).
+if ($opt['darner_mouse'] -eq 'on') {
+    $bindings = Join-Path $here 'bindings.ini'
+    if (Test-Path -LiteralPath $bindings) {
+        $env:LARP_MNK = '1'
+        $env:LARP_MNK_BINDINGS = $bindings
+    } else {
+        Write-Host 'mouse and keyboard: no bindings.ini; open the launcher''s Controls tab and save a layout'
+    }
+}
+if ($opt['fsr_fg_version'] -ne 'default') { $env:LARP_FSR_FG_VERSION = $opt['fsr_fg_version'] }
+if ($opt['gpu_debug'] -eq 'on') { $env:LARP_D3D12_DRED = '1' }
+if ($opt['pipeline_wait'] -ne 'full') { $env:LARP_PIPELINE_WAIT_MS = $opt['pipeline_wait'] }
+if ($opt['cpu_cores'] -ne 'fast') { $env:LARP_CORES = $opt['cpu_cores'] }
+if ($opt['compile_threads'] -ne 'default') { $env:LARP_PRELOAD_THREADS = $opt['compile_threads'] }
+if ($opt['leave_out'] -ne 'none') { $env:LARP_LEAVE_OUT = $opt['leave_out'] }
+if ($opt['fg_hudless'] -eq 'off') { $env:LARP_FG_HUDLESS = '0' }
+if ($opt['heap_nonuniform'] -ne 'default') { $env:LARP_HEAP_NONUNIFORM = $opt['heap_nonuniform'] }
+if ($opt['mesh_counts'] -eq 'exact') { $env:LARP_MESH_COUNTS = 'exact' }
+if ($opt['no_live_quads'] -eq 'off') { $env:LARP_NO_LIVE_QUADS = '0' }
+elseif ($opt['no_live_quads'] -ne 'default') { $env:LARP_NO_LIVE_QUADS = $opt['no_live_quads'] }
+if ($opt['amd_leave_out'] -ne 'default') { $env:LARP_AMD_LEAVE_OUT = $opt['amd_leave_out'] }
+if ($opt['defer_discards'] -eq 'on') { $env:LARP_DEFER_DISCARDS = '1' }
+if ($opt['pipeline_hold'] -eq 'drawn') { $env:LARP_PIPELINE_HOLD = 'drawn' }
+if ($opt['fg_proxy'] -eq 'on') { $env:LARP_FSR_FG_PROXY = '1' }
+if ($xess) { $env:LARP_XESS_FG = $opt['xess_fg']; $env:LARP_XESS_PATH = Join-Path $bin 'xess' }
+if ($opt['antilag2'] -eq 'on') { $env:LARP_ANTILAG2 = '1' }
+if ($opt['antilag2'] -eq 'off') { $env:LARP_ANTILAG2 = '0' }
+if ($opt['heap_first_lane'] -eq 'on') { $env:LARP_HEAP_FIRST_LANE = '1' }
+if ($opt['heap_first_lane'] -eq 'off') { $env:LARP_HEAP_FIRST_LANE = '0' }
+if ($opt['audio_gain'] -ne 'default') { $env:LARP_DSP_GAIN = $opt['audio_gain'] }
+if ($opt['audio_reverb'] -eq 'off') { $env:LARP_DSP_CONVOLVE = '0' }
+if ($opt['byte_views'] -eq 'off') { $env:LARP_BYTE_VIEWS = '0' }
+if ($opt['shader_replace'] -eq 'off') { $env:LARP_SHADER_REPLACE = '0' }
+if ($resolution -ne 'default') { $env:LARP_RESOLUTION = $resolution }
+if ($opt['borderless'] -ne 'menu') { $env:LARP_BORDERLESS = $opt['borderless'] }
+if ($opt['prompts'] -ne 'auto') { $env:LARP_PROMPTS = $opt['prompts'] }
+if ($opt['vehicle_camera'] -ne 'menu') { $env:LARP_VEHICLE_AUTO_CENTER = $opt['vehicle_camera'] }
+$env:LARP_FRAME_CAP = $opt['frame_cap']
+if ($opt['streamline'] -eq 'off') { $env:LARP_STREAMLINE = '0' }
+if ($opt['compile_async'] -eq 'off') { $env:LARP_COMPILE_ASYNC = '0' }
+if ($opt['cull_first'] -eq 'off') { $env:LARP_CULL_FIRST = '0' }
+if ($opt['threads_auto'] -eq 'off') { $env:LARP_THREADS_AUTO = '0' }
+if ($opt['opt_fast_heap_tables'] -eq 'off') { $env:LARP_FAST_HEAP_TABLES = '0' }
+if ($opt['opt_copy_batch'] -eq 'off') { $env:LARP_OPT_COPY_BATCH = '0' }
+if ($opt['opt_view_mirror'] -eq 'off') { $env:LARP_OPT_VIEW_MIRROR = '0' }
+if ($opt['opt_list_reuse'] -eq 'off') { $env:LARP_OPT_LIST_REUSE = '0' }
+if ($opt['opt_release_held'] -eq 'off') { $env:LARP_OPT_RELEASE_HELD = '0' }
+if ($opt['opt_window_clip'] -eq 'off') { $env:LARP_OPT_WINDOW_CLIP = '0' }
+
+$logs = Join-Path $here 'logs'
+New-Item -ItemType Directory -Force $env:LARP_CACHE_DIR, $env:LARP_DATA_DIR, $logs | Out-Null
+$log = Join-Path $logs 'play.log'
+
+# logs\system.log: the hardware and Windows of this PC, for bug reports (no user or machine names).
+try {
+    $gpu = Get-CimInstance Win32_VideoController | Where-Object { $_.Name -notmatch 'Basic|Virtual|Remote' }
+    $cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name
+    $os = Get-CimInstance Win32_OperatingSystem
+    $sys = @(
+        "graphics: " + (($gpu | ForEach-Object { "$($_.Name) (driver $($_.DriverVersion))" }) -join '; ')
+        "cpu:      $cpu"
+        ("ram:      {0:N1} GB, commit limit (RAM + page file) {1:N1} GB" -f ($os.TotalVisibleMemorySize / 1MB), ($os.TotalVirtualMemorySize / 1MB))
+        "windows:  $($os.Caption) $($os.Version) (build $($os.BuildNumber))"
+        "console:  Xbox Series $(if ($SeriesS) { 'S' } else { 'X' })"
+        "options:  " + (($opt.Keys | Sort-Object | ForEach-Object { "$_=$($opt[$_])" }) -join ' ')
+    )
+    Set-Content -Path (Join-Path $logs 'system.log') -Value $sys -Encoding utf8
+} catch { }
+Set-Location $here
+
+# Pipelines earlier runs made, compiled before play into the caches the game loads (only when the
+# translator, the cache folder or the list changed since the last precompile). Same switches as the
+# game, so it fills the cache the game reads; Streamline is not needed for it.
+if ($opt['precompile'] -eq 'on') {
+    Write-Host 'precompile: pipelines from earlier runs (skipped when nothing changed)'
+    $sl = $env:LARP_STREAMLINE
+    $env:LARP_STREAMLINE = '0'
+    # Straight to the console (its progress bar is on stderr, which 'Stop' would take for an error).
+    $ErrorActionPreference = 'Continue'
+    & (Join-Path $bin 'larp.exe') precompile --if-needed
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    if ($code -ne 0) { Write-Host "precompile: ended with $code; the game makes what is missing as it plays" }
+    if ($null -eq $sl) { Remove-Item env:LARP_STREAMLINE -ErrorAction SilentlyContinue } else { $env:LARP_STREAMLINE = $sl }
+}
+
+$args_ = @('run', "`"$title`"", '--execute')
+if ($SeriesS) { $args_ += @('--console', 'series-s') }
+if ($opt['stream_budget'] -ne 'default') { $args_ += @('--stream-budget', $opt['stream_budget']) }
+$args_ += '--'
+if (-not $Intro) { $args_ += '-skipToIIS' }
+Write-Host "game: $title, as an Xbox Series $(if ($SeriesS) { 'S' } else { 'X' })"
+Write-Host "options.ini: $($opt['frame_rate']) frames a second, frame cap $($opt['frame_cap']), stream budget $($opt['stream_budget'])"
+Write-Host "log:  $log"
+$p = Start-Process -FilePath (Join-Path $bin 'larp.exe') -ArgumentList $args_ -NoNewWindow -PassThru `
+    -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+$null = $p.Handle
+$p.WaitForExit()
+Get-Content "$log.err" | Add-Content $log
+Remove-Item -LiteralPath "$log.err"
+Write-Host "exit $($p.ExitCode)"
+exit $p.ExitCode

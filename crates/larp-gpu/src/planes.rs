@@ -335,6 +335,35 @@ pub(crate) fn aspect_viewport(buf: [u32; 2]) -> Option<D3D12_VIEWPORT> {
     aspect_viewport_for(buf, win)
 }
 
+/// Where a plane of `plane` pixels goes in a target of `size`, as (x0, y0,
+/// x1, y1) parts of it: all of it, unless its shape differs from the
+/// target's by more than 1%; then centred at its own shape (an interface laid
+/// out at 16:9 in a 21:9 or 32:9 picture keeps its proportions, as the
+/// console shows it on a 16:9 screen). Gimzzy larp 2.0.0's (from Darner).
+fn place(plane: [u64; 2], size: [f32; 2]) -> [f32; 4] {
+    let (pw, ph) = (plane[0] as f64, plane[1] as f64);
+    let (w, h) = (f64::from(size[0]), f64::from(size[1]));
+    if pw <= 0.0 || ph <= 0.0 || w <= 0.0 || h <= 0.0 {
+        return [0.0, 0.0, 1.0, 1.0];
+    }
+    let ratio = (pw / ph) / (w / h);
+    if (ratio - 1.0).abs() <= 0.01 {
+        [0.0, 0.0, 1.0, 1.0]
+    } else if ratio < 1.0 {
+        let x = ((1.0 - ratio) / 2.0) as f32;
+        [x, 0.0, 1.0 - x, 1.0]
+    } else {
+        let y = ((1.0 - 1.0 / ratio) / 2.0) as f32;
+        [0.0, y, 1.0, 1.0 - y]
+    }
+}
+
+/// Whether a plane of `plane` pixels is centred in a target of `size`
+/// rather than covering it ([`place`]).
+pub(crate) fn centred(plane: [u32; 2], size: [u32; 2]) -> bool {
+    place([u64::from(plane[0]), u64::from(plane[1])], [size[0] as f32, size[1] as f32]) != [0.0, 0.0, 1.0, 1.0]
+}
+
 pub(crate) fn record(
     host: &crate::host::Host,
     list: &ID3D12GraphicsCommandList,
@@ -397,7 +426,7 @@ pub(crate) fn record_to(
         };
         let constants = [exposure_mul.to_bits(), paper_white.to_bits(), flags];
         list.SetGraphicsRoot32BitConstants(1, constants.len() as u32, constants.as_ptr().cast(), 0);
-        let vp = aspect_viewport(size).unwrap_or(D3D12_VIEWPORT {
+        let full = aspect_viewport(size).unwrap_or(D3D12_VIEWPORT {
             TopLeftX: 0.0,
             TopLeftY: 0.0,
             Width: size[0] as f32,
@@ -405,6 +434,21 @@ pub(crate) fn record_to(
             MinDepth: 0.0,
             MaxDepth: 1.0,
         });
+        // An interface plane of another shape than the picture (16:9 over an
+        // ultrawide one) centred at its own shape ([`place`]).
+        let vp = if blend {
+            let d = plane.GetDesc();
+            let [x0, y0, x1, y1] = place([d.Width, u64::from(d.Height)], [full.Width, full.Height]);
+            D3D12_VIEWPORT {
+                TopLeftX: full.TopLeftX + x0 * full.Width,
+                TopLeftY: full.TopLeftY + y0 * full.Height,
+                Width: (x1 - x0) * full.Width,
+                Height: (y1 - y0) * full.Height,
+                ..full
+            }
+        } else {
+            full
+        };
         if !blend && aspect_viewport(size).is_some() {
             list.ClearRenderTargetView(target, &[0.0, 0.0, 0.0, 1.0], None);
         }
@@ -420,6 +464,17 @@ pub(crate) fn record_to(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_16_9_plane_is_centred_in_an_ultrawide_picture() {
+        assert_eq!(place([3840, 2160], [3840.0, 2160.0]), [0.0, 0.0, 1.0, 1.0]);
+        let [x0, y0, x1, y1] = place([3840, 2160], [3440.0, 1440.0]);
+        assert!((x0 - 0.1279).abs() < 0.001 && y0 == 0.0 && (x1 - 0.8721).abs() < 0.001 && y1 == 1.0);
+        let [x0, _, x1, _] = place([3840, 2160], [5120.0, 1440.0]);
+        assert!((x0 - 0.25).abs() < 0.001 && (x1 - 0.75).abs() < 0.001);
+        assert!(centred([3840, 2160], [3440, 1440]));
+        assert!(!centred([3840, 2160], [2560, 1440]));
+    }
 
     #[test]
     fn aspect_viewport_matches_16_9_and_letterboxes_16_10_and_21_9() {

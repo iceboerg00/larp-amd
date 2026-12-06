@@ -7,6 +7,7 @@ mod advisor;
 mod agility;
 mod census;
 mod copyback;
+mod display_mode;
 mod heap_events;
 mod hooks;
 mod inspect;
@@ -15,6 +16,7 @@ mod mods;
 #[cfg(windows)]
 mod nvprofile;
 mod pieces;
+mod precompile;
 mod run;
 mod shader;
 mod subrender;
@@ -134,6 +136,24 @@ enum Command {
     /// Show the paths the environment gives (`LARP_GAME_DIR`,
     /// `LARP_CACHE_DIR`, `LARP_DATA_DIR`) and check them.
     Config,
+    /// Make the game's pipelines before play, outside the game: translate
+    /// the shaders in the given files (the game's shaders.rpf, its exe and
+    /// DLLs) and create every pipeline earlier runs listed, on every
+    /// processor, into the caches the game loads (`LARP_CACHE_DIR`). Run it
+    /// with the game's `LARP_*` switches; resumable. (Ported from larp-dilih.)
+    Precompile {
+        /// Files or folders to translate the shaders of (none: only the listed pipelines).
+        paths: Vec<PathBuf>,
+        /// Only the compute pipelines (this build keeps no list of the ones runs drew with).
+        #[arg(long)]
+        used_only: bool,
+        /// Return at once when nothing changed since the last precompile.
+        #[arg(long)]
+        if_needed: bool,
+        /// Threads (default: every logical processor).
+        #[arg(long)]
+        jobs: Option<usize>,
+    },
     /// Bundle the latest logs and settings into a `.zip` with the Windows
     /// username stripped out for safe bug reports.
     ZipLogs,
@@ -229,6 +249,7 @@ fn main() -> Result<()> {
             )
         }
         Command::Config => show_config(),
+        Command::Precompile { paths, used_only, if_needed, jobs } => precompile::run(paths, used_only, if_needed, jobs),
         Command::ZipLogs => ziplogs::run(),
         #[cfg(windows)]
         Command::NvProfile { mb, remove, exes } => {

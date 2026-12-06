@@ -24,8 +24,18 @@ use super::xasync::{E_INVALIDARG, E_NOTIMPL};
 use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleExport, HleModule};
 
-pub mod mnk;
-pub mod mouse;
+// Mouse and keyboard as Gimzzy larp 2.0.0 has them (from Darner): `mnk` the
+// pad from bindings.ini, `menumouse` the cursor on the title's menus and map,
+// `mouse` the stand-in without a bindings file (`LARP_CONTROLS`).
+pub(crate) mod menumouse;
+pub(crate) mod mnk;
+mod mouse;
+pub(crate) use mnk::aim_settings;
+
+/// The F10 settings menu has the input.
+pub(crate) fn f10_open() -> bool {
+    mnk::MENU_OPEN.load(Ordering::Relaxed)
+}
 mod playstation;
 mod script;
 mod sdl;
@@ -210,7 +220,7 @@ trait Source: Send {
 type Rumbler = Box<dyn FnMut(usize, u16, u16) + Send>;
 
 fn fallback(keys: &[KeyState]) -> PadState {
-    if mouse::mnk_enabled() {
+    if mouse::controls_mode() == mouse::ControlsMode::Mnk || mouse::mouse_captured() {
         return mouse::mnk_pad(keys);
     }
     let on = |vk: u8| {
@@ -340,7 +350,9 @@ fn menu_input(pads: [Option<PadState>; PADS], keys: Vec<KeyState>) -> ([Option<P
         }
     }
     let anything = !keys.is_empty() || pads.iter().flatten().any(PadState::pressed);
-    if menu::input(held, anything) {
+    let taken = menu::input(held, anything);
+    mnk::MENU_OPEN.store(taken, Ordering::Relaxed);
+    if taken {
         (pads.map(|p| p.map(|_| PadState::default())), Vec::new())
     } else {
         (pads, keys)
@@ -733,12 +745,10 @@ impl State {
         // hands the keyboard is a keyboard.
         // With mouse and keyboard on (`mnk`) the keys and the mouse always
         // press the pad, a host pad or not.
-        let typed = if mnk::enabled() {
-            mnk::pad(&keys)
-        } else if HOST_PAD_USED.load(Ordering::Relaxed) {
-            PadState::default()
-        } else {
-            fallback(&keys)
+        let typed = match mnk::sample(&keys) {
+            Some(pad) => pad,
+            None if HOST_PAD_USED.load(Ordering::Relaxed) => PadState::default(),
+            None => fallback(&keys),
         };
         for (slot, pad) in pads.into_iter().enumerate() {
             // The keyboard also presses every connected pad: hosts list
@@ -824,6 +834,7 @@ type Out = *mut *const c_void;
 /// The DLL's only export (ordinal 1): the input object, static and shared.
 pub extern "system" fn GameInputCreate(out: *mut This) -> HRESULT {
     tracing::debug!("GameInputCreate: called");
+    larp_gpu::on_window_input(mnk::window_message);
     if out.is_null() {
         return E_INVALIDARG;
     }

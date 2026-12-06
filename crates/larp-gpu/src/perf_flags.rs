@@ -47,3 +47,11 @@ pub(crate) fn opt_release_held() -> bool {
         "non-blocking release_held + bounded COM reaper",
     )
 }
+
+/// Windows of title memory outside buffers cut short of the buffers the GPU
+/// owns beside them (`shadow::clipped`), for asks with a length.
+#[inline]
+pub(crate) fn opt_window_clip() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "LARP_OPT_WINDOW_CLIP", "windows cut short of GPU-owned buffers")
+}

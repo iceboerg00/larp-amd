@@ -474,6 +474,16 @@ pub(crate) fn touches_taken(at: usize, len: usize) -> bool {
     meeting(&owned_map(), at, end).any(|r| r.2 == Owner::Taken)
 }
 
+/// The taken buffers sharing a byte with `[at, at + len)`, as (start, end),
+/// highest first (`crate::shadow`'s windows are cut short of them).
+pub(crate) fn taken_ranges_meeting(at: usize, len: usize) -> Vec<(usize, usize)> {
+    if !ANY_TAKEN.load(Relaxed) {
+        return Vec::new();
+    }
+    let end = at.saturating_add(len.max(1));
+    meeting(&owned_map(), at, end).filter(|r| r.2 == Owner::Taken).map(|r| (r.0, r.1)).collect()
+}
+
 /// Whether all of `[at, at + len)` lies in one taken buffer.
 pub(crate) fn in_taken(at: usize, len: usize) -> bool {
     if !ANY_TAKEN.load(Acquire) {

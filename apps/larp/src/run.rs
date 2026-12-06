@@ -168,6 +168,11 @@ pub fn run(
             matches!(console, Console::SeriesS),
             res,
         );
+        // An output the title does not list (ultrawide, 16:10): its display
+        // mode from the start (Gimzzy larp 2.0.0's, from Darner).
+        if matches!(console, Console::SeriesX) {
+            crate::display_mode::install(&hash, image.base(), Some(res));
+        }
     }
     larp_loader::report_crashes();
     larp_loader::log_crashes_to(temp.with_file_name("crashes.log"));
@@ -207,9 +212,11 @@ pub fn run(
     crate::hooks::speech(&hash, image.base());
     crate::hooks::video_planes(&hash, image.base());
     crate::heap_events::heap_events(&hash, image.base());
-    // Mouse and keyboard (`LARP_MNK=1`): the mouse camera hook, before the title runs.
+    // Mouse and keyboard (`LARP_MNK_BINDINGS`, Gimzzy larp 2.0.0's): the 1:1 look, the menus'
+    // and map's cursor, and the seat and vehicle camera, before the title runs.
+    larp_hle::mouselook::install_for(&hash, image.base());
     // SAFETY: the mapped title image; no title thread runs yet.
-    unsafe { larp_hle::mousehook::install(image.base()) };
+    unsafe { larp_hle::vehicle::install(&hash, image.base()) };
     let late = LateDlls {
         host: resolver.host.clone(),
         title_dir: title_dir.to_owned(),
