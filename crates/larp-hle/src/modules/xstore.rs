@@ -131,6 +131,15 @@ fn license_for(owned: bool, block: *mut AsyncBlock) -> HRESULT {
         Ok(xasync::bytes(license)),
     )
 }
+fn durable_is_owned(store_id: Option<&str>, allowlist: Option<&str>) -> bool {
+    let (Some(store_id), Some(allowlist)) = (store_id, allowlist) else {
+        return false;
+    };
+    allowlist
+        .split(',')
+        .map(str::trim)
+        .any(|allowed| !allowed.is_empty() && allowed == store_id)
+}
 /// Only the game's own package is installed, so only its licence is valid.
 extern "system" fn license_for_package_async(
     _: This,
@@ -148,11 +157,19 @@ extern "system" fn license_for_durables_async(
     store_id: *const c_char,
     block: *mut AsyncBlock,
 ) -> HRESULT {
-    tracing::debug!(
-        store_id = text(store_id).unwrap_or_default(),
-        "store: durable not owned"
+    let store_id = text(store_id);
+    let owned = durable_is_owned(
+        store_id.as_deref(),
+        std::env::var("LARP_XSTORE_LOCAL_DURABLE_IDS")
+            .ok()
+            .as_deref(),
     );
-    license_for(false, block)
+    tracing::debug!(
+        store_id = store_id.unwrap_or_default(),
+        owned,
+        "store: durable license"
+    );
+    license_for(owned, block)
 }
 extern "system" fn license_result(_: This, block: *mut AsyncBlock, out: *mut Handle) -> HRESULT {
     xasync::result(block, (&raw const LICENSE_CALL).cast(), out)
@@ -275,6 +292,7 @@ extern "system" fn product_page_ui_async(
 ) -> HRESULT {
     offline(block, "product page")
 }
+
 extern "system" fn redeem_ui_async(
     _: This,
     _: Handle,
@@ -410,3 +428,24 @@ static VTABLE: Methods<76> = Methods([
     missing::<74> as *const (),              // 0x250
     product_page_ui_async as *const (),      // 0x258
 ]);
+
+#[cfg(test)]
+mod tests {
+    use super::durable_is_owned;
+
+    const ALLOWLIST: &str = "9PN4LLBR8RCH,9PLVSSH8849X";
+
+    #[test]
+    fn durable_license_allowlist_is_opt_in() {
+        assert!(!durable_is_owned(Some("9PN4LLBR8RCH"), None));
+        assert!(!durable_is_owned(Some("9PN4LLBR8RCH"), Some("")));
+    }
+
+    #[test]
+    fn durable_license_allowlist_matches_only_exact_ids() {
+        assert!(durable_is_owned(Some("9PN4LLBR8RCH"), Some(ALLOWLIST)));
+        assert!(durable_is_owned(Some("9PLVSSH8849X"), Some(ALLOWLIST)));
+        assert!(!durable_is_owned(Some("unlisted"), Some(ALLOWLIST)));
+        assert!(!durable_is_owned(Some("9pn4llbr8rch"), Some(ALLOWLIST)));
+    }
+}
