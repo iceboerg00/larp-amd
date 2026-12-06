@@ -61,6 +61,16 @@ pub(crate) fn presented() {
     PRESENTS.fetch_add(1, Ordering::Relaxed);
 }
 
+/// Frames a present showed beyond the one counted by [`presented`]: with
+/// Streamline's DLSS frame generation the generated frames are presented by
+/// Streamline inside the one Present the layer makes, so the layer never
+/// sees them; DLSS-G's state says how many each present showed.
+pub(crate) fn presented_more(n: u32) {
+    if n != 0 {
+        PRESENTS.fetch_add(u64::from(n), Ordering::Relaxed);
+    }
+}
+
 /// The frame line's figures of its last second, as f32 bits (NaN before
 /// the first): the card's busy share in percent, and the megabytes of title
 /// memory a frame copied.

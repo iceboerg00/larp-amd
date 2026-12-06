@@ -60,7 +60,7 @@
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
@@ -141,6 +141,17 @@ static WANTED: AtomicU8 = AtomicU8::new(Mode::On as u8);
 static GIVEN: AtomicU8 = AtomicU8::new(NONE);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 const NONE: u8 = u8::MAX;
+/// The frame limit last given with the mode, microseconds between the
+/// title's frames (`crate::framecap`; 0 none, `u32::MAX` before the first).
+static GIVEN_INTERVAL: AtomicU32 = AtomicU32::new(u32::MAX);
+
+/// Whether Reflex holds the title's frames to the frame cap
+/// (`crate::framecap`): on, with a limit given. Then the presents are not
+/// paced again (`crate::framecap::pace`).
+pub(crate) fn limits() -> bool {
+    ACTIVE.load(Relaxed) && WANTED.load(Relaxed) != Mode::Off as u8 && GIVEN_INTERVAL.load(Relaxed) != 0
+        && GIVEN_INTERVAL.load(Relaxed) != u32::MAX
+}
 
 /// Asks for `mode`, from any thread at any time.
 pub fn set(mode: Mode) {
@@ -162,14 +173,40 @@ pub fn status() -> String {
     }
 }
 
+/// Where the calls go: Streamline's where it is set up
+/// (`crate::streamline`: DLSS frame generation needs Reflex to go through
+/// it), else NVAPI's. Ported from larp-dilih.
+#[derive(Clone, Copy)]
+enum Backend {
+    Nvapi(&'static Api),
+    Streamline,
+}
+
 /// The calls while the mode is on. A change of what is asked for is given
 /// to the driver first.
-fn api() -> Option<&'static Api> {
+fn api() -> Option<Backend> {
     let wanted = WANTED.load(Relaxed);
-    if GIVEN.load(Relaxed) != wanted {
+    // (A change of the frame cap's limit too: frame generation's count
+    // changes it, `crate::framecap`.)
+    let interval = if wanted != Mode::Off as u8 { crate::framecap::frame_interval_us() } else { 0 };
+    if GIVEN.load(Relaxed) != wanted || GIVEN_INTERVAL.load(Relaxed) != interval {
         give(wanted);
     }
-    if ACTIVE.load(Relaxed) { API.get()?.as_ref().ok() } else { None }
+    if !ACTIVE.load(Relaxed) {
+        return None;
+    }
+    if crate::streamline::active() {
+        return Some(Backend::Streamline);
+    }
+    API.get()?.as_ref().ok().map(Backend::Nvapi)
+}
+
+/// The frame the present being made carries (0: none), for its constants
+/// (`crate::dlssfg`, with Streamline).
+static PRESENTING: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn presenting_frame() -> u64 {
+    PRESENTING.load(Relaxed)
 }
 
 /// Gives the mode asked for to the driver: one thread at a time.
@@ -177,10 +214,37 @@ fn api() -> Option<&'static Api> {
 fn give(wanted: u8) {
     static GIVING: Mutex<()> = Mutex::new(());
     let _one = GIVING.lock().unwrap_or_else(PoisonError::into_inner);
-    if GIVEN.load(Relaxed) == wanted {
+    let on = wanted != Mode::Off as u8;
+    // The frame cap as Reflex's own limit while it is on (it waits before
+    // the game's tick: no latency added); off, the presents are paced.
+    let interval = if on { crate::framecap::frame_interval_us() } else { 0 };
+    if GIVEN.load(Relaxed) == wanted && GIVEN_INTERVAL.load(Relaxed) == interval {
         return;
     }
-    let on = wanted != Mode::Off as u8;
+    if interval != 0 && GIVEN_INTERVAL.load(Relaxed) != interval {
+        tracing::info!(
+            interval_us = interval,
+            fps = format_args!("{:.2}", 1e6 / f64::from(interval)),
+            "frame cap: Reflex holds the title's frames to this"
+        );
+    }
+    GIVEN_INTERVAL.store(interval, Relaxed);
+    if crate::streamline::active() {
+        // Through Streamline, whose markers DLSS-G needs whatever the mode:
+        // they are given with the mode off too.
+        let given = crate::streamline::reflex_mode(u32::from(wanted), interval);
+        if given {
+            tracing::info!(
+                mode = ?[Mode::Off, Mode::On, Mode::Boost][usize::from(wanted.min(2))],
+                "Reflex: through Streamline; the update thread sleeps before each game tick as it says"
+            );
+        } else {
+            tracing::warn!("Reflex: Streamline refused the mode; no sleep and no markers");
+        }
+        ACTIVE.store(given, Relaxed);
+        GIVEN.store(wanted, Relaxed);
+        return;
+    }
     // Off with NVAPI never loaded: nothing to tell the driver.
     let api = if on { Some(API.get_or_init(load)) } else { API.get() };
     let active = match api {
@@ -197,7 +261,7 @@ fn give(wanted: u8) {
                 version: version::<SleepMode>(),
                 low_latency: u8::from(on),
                 boost: u8::from(boost),
-                minimum_interval_us: 0,
+                minimum_interval_us: interval,
                 use_markers: 1,
                 use_min_queue_time: 0,
                 reserved: [0; 30],
@@ -319,10 +383,16 @@ static NOT_BEGUN: AtomicU64 = AtomicU64::new(0);
 static NOT_RUN: AtomicU64 = AtomicU64::new(0);
 static REFUSED: AtomicU64 = AtomicU64::new(0);
 
-fn mark(api: &Api, frame: u64, kind: Kind) {
-    let mut marker = Marker { version: version::<Marker>(), frame, kind: kind as u32, reserved0: 0, reserved: [0; 56] };
-    // SAFETY: the host device and a structure of the version it names.
-    if unsafe { (api.marker)(api.device as *mut c_void, &mut marker) } != 0 {
+fn mark(api: Backend, frame: u64, kind: Kind) {
+    let given = match api {
+        Backend::Streamline => crate::streamline::marker(kind as u32, frame),
+        Backend::Nvapi(api) => {
+            let mut marker = Marker { version: version::<Marker>(), frame, kind: kind as u32, reserved0: 0, reserved: [0; 56] };
+            // SAFETY: the host device and a structure of the version it names.
+            unsafe { (api.marker)(api.device as *mut c_void, &mut marker) == 0 }
+        }
+    };
+    if !given {
         REFUSED.fetch_add(1, Relaxed);
     }
 }
@@ -331,11 +401,17 @@ fn mark(api: &Api, frame: u64, kind: Kind) {
 /// sleep, then the simulation of a new frame begins.
 pub fn tick_begin() {
     let Some(api) = api() else { return };
+    // Numbered first: Streamline's sleep is for the frame about to begin.
+    let frame = number();
     {
         let _zone = larp_tracy::zone!("Reflex: the driver's sleep before the game tick");
         let before = Instant::now();
-        // SAFETY: the host device.
-        if unsafe { (api.sleep)(api.device as *mut c_void) } != 0 {
+        let slept_ok = match api {
+            Backend::Streamline => crate::streamline::reflex_sleep(frame),
+            // SAFETY: the host device.
+            Backend::Nvapi(api) => unsafe { (api.sleep)(api.device as *mut c_void) == 0 },
+        };
+        if !slept_ok {
             REFUSED.fetch_add(1, Relaxed);
         }
         let slept = before.elapsed().as_micros() as u64;
@@ -343,7 +419,6 @@ pub fn tick_begin() {
         SLEPT_US.fetch_add(slept, Relaxed);
         LONGEST_US.fetch_max(slept, Relaxed);
     }
-    let frame = number();
     TICK.store(frame, Relaxed);
     mark(api, frame, Kind::SimulationStart);
 }
@@ -411,11 +486,13 @@ pub(crate) fn present_begin() -> u64 {
     if ticked { &OF_A_TICK } else { &OF_THEIR_OWN }.fetch_add(1, Relaxed);
     mark(api, frame, Kind::SubmitEnd);
     mark(api, frame, Kind::PresentStart);
+    PRESENTING.store(frame, Relaxed);
     frame
 }
 
 /// The present [`present_begin`] opened has been made.
 pub(crate) fn present_end(frame: u64) {
+    PRESENTING.store(0, Relaxed);
     if frame != 0
         && let Some(api) = api()
     {

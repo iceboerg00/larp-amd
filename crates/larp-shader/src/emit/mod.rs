@@ -128,6 +128,7 @@ pub use lower::{
     bvh_fences_enabled, defer_pixel_discards, heap_first_lane, heap_nonuniform_programs, host_max_wave, host_uses_wave32, set_host_amd,
     set_host_max_wave, set_host_rdna2,
 };
+pub use lower::{pin_droppable, set_host_min_wave};
 pub use rect::rect_list_gs;
 pub use shader::{
     BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_SHIFTS, SLOT_STRIDES,
@@ -359,6 +360,14 @@ fn translate_for_host(container: &[u8]) -> Result<HostShader, ShaderError> {
         }
     }
     translate_built(&c, &native, &p)
+}
+
+/// [`translate`] as the retry after the host refused the program's pipeline (ported from
+/// larp-dilih 1.1): the same translation, bindings and all, without the `WaveSize` pin where
+/// every host wave has that size anyway ([`pin_droppable`]), so the pin cannot be what a
+/// driver refuses. The same bytes as [`translate`]'s where nothing is left out.
+pub fn translate_conservative(container: &[u8]) -> Result<HostShader, ShaderError> {
+    lower::with_unpinned(|| translate(container))
 }
 
 /// [`translate`] of a pixel program's container, as the variant that takes the

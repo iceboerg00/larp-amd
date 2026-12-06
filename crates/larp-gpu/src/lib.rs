@@ -65,6 +65,14 @@ mod constcheck;
 pub mod passrec;
 #[cfg(feature = "diagnostics")]
 mod copystat;
+/// The process's processors and the layer's thread pools (ported from larp-dilih).
+pub mod cpus;
+mod cullfirst;
+mod framecap;
+mod drivercache;
+mod gbuffer;
+mod rrdecode;
+pub mod streamline;
 pub mod descriptor;
 pub mod device;
 mod draw;
@@ -130,7 +138,7 @@ pub mod wcdemand;
 #[cfg(feature = "diagnostics")]
 mod writers;
 
-pub use host::{alt_enter, ask_borderless, borderless_status, on_every_report, on_failure, on_frame_thread, on_report};
+pub use host::{alt_enter, ask_borderless, borderless_status, cursor_free, on_every_report, on_failure, on_frame_thread, on_report, on_window_input, window_input};
 pub use hostmem::title_wc_heap;
 pub use titleviews::title_memory_view;
 /// For the runtime's changes of mapping (`larp-hle` xmem): `f`, a call
@@ -198,3 +206,10 @@ pub use watch::{
     title_memory_remapping,
     title_memory_view_again, title_memory_view_call, title_memory_view_cut, title_memory_view_short,
 };
+
+/// A switch that is on unless its variable is `0` (the DILIH ports' `LARP_*`
+/// switches, on by default). Ported from larp-dilih with its asynchronous
+/// pipeline compilation (`pipeline::make` `skips_while_made`).
+pub(crate) fn switch_on(name: &str) -> bool {
+    std::env::var(name).map_or(true, |v| v.trim() != "0")
+}

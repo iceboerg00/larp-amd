@@ -1078,7 +1078,12 @@ impl Shader {
                 }
             }
         }
-        if let Some(n) = self.wave_size {
+        // (Left out in the retry after a host refusal where the host's waves are all of
+        // that size: `super::translate_conservative`.)
+        let pinned = self
+            .wave_size
+            .filter(|&n| !(super::lower::unpinned_on() && super::lower::pin_droppable(n)));
+        if let Some(n) = pinned {
             props.push(i32c(&mut self, 11));
             let n = Some(i32c(&mut self, n));
             props.push(self.m.md_node(vec![n]));

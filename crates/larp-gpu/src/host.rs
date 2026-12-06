@@ -1867,6 +1867,9 @@ fn create() -> windows::core::Result<Host> {
         }
         // The high-performance adapter with enhanced barriers (#852).
         let device = create_host_device()?;
+        // NVIDIA Streamline, where its files are (ported from larp-dilih):
+        // before any swap chain is made.
+        crate::streamline::init(&device);
         #[cfg(feature = "aftermath")]
         crate::aftermath::initialize(&device);
         // The runtime's background work (the driver compiling shaders again
@@ -1894,6 +1897,7 @@ fn create() -> windows::core::Result<Host> {
                 .unwrap_or(o1.WaveLaneCountMax);
             tracing::info!(lanes = max, "host device: shaders translated for waves of this many lanes");
             larp_shader::emit::set_host_max_wave(max);
+            larp_shader::emit::set_host_min_wave(o1.WaveLaneCountMin);
         }
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
@@ -6811,12 +6815,18 @@ impl Host {
             // whose queue runs behind the copies: the copies they go into,
             // and the upload buffers of their own (an arena's piece is kept
             // by its arena until then).
+            // (Release-only: to the reaper with `LARP_OPT_RELEASE_HELD`.)
+            let mut retired_bytes = 0usize;
+            let mut retired_up: Vec<ID3D12Resource> = Vec::new();
+            let mut retired_shadows: Vec<std::sync::Arc<crate::shadow::Shadow>> = Vec::with_capacity(up.len());
             for send in up {
                 if send.own_buffer() {
-                    retire(send.upload);
+                    retired_bytes = retired_bytes.saturating_add(send.len as usize);
+                    retired_up.push(send.upload);
                 }
-                retire(send.copy);
+                retired_shadows.push(send.copy);
             }
+            retire_release(retired_bytes, (retired_up, retired_shadows));
         }
         if owned.is_empty() {
             return;
@@ -6850,13 +6860,19 @@ impl Host {
         }
         self.card_sent(crate::queues::GRAPHICS);
         let mut held: Vec<std::sync::Arc<crate::shadow::Shadow>> = Vec::new();
+        let mut retired_up: Vec<ID3D12Resource> = Vec::new();
+        let mut retired_bytes = 0usize;
         for send in owned {
             // Until this submission has finished (it is counted started);
             // an arena's piece is kept by its arena until then.
             if send.own_buffer() {
-                retire(send.upload);
+                retired_bytes = retired_bytes.saturating_add(send.len as usize);
+                retired_up.push(send.upload);
             }
             held.push(send.copy);
+        }
+        if !retired_up.is_empty() {
+            retire_release(retired_bytes, retired_up);
         }
         keep_small(number, (lease, list), held);
     }
@@ -13026,6 +13042,8 @@ impl Meter {
         crate::nullviews::line(frames);
         crate::overlay::perf::second(card_clock_line(frames, ms), copy_mb);
         crate::hostmem::second();
+        // NVIDIA's shader cache views out of the working set (ported from larp-dilih).
+        crate::drivercache::second();
         crate::heapfeed::line(frames);
         copy_line(frames);
         presents_ahead_line();
@@ -13294,7 +13312,13 @@ impl Host {
             })
             .collect();
         let own = (desc.Width as u32, desc.Height);
-        let (width, height) = over.iter().fold(own, |(w, h), plane| (w.max(plane.2), h.max(plane.3)));
+        // A plane of another shape than the first (an interface laid out at
+        // 16:9 over a 21:9 picture) is centred in it at its own shape
+        // (`crate::planes::place`): the picture keeps the first's size
+        // (Gimzzy larp 2.0.0's).
+        let centred = over.iter().any(|plane| crate::planes::centred([plane.2, plane.3], [own.0, own.1]));
+        let (width, height) =
+            if centred { own } else { over.iter().fold(own, |(w, h), plane| (w.max(plane.2), h.max(plane.3))) };
         // The first plane is copied where it has the picture's size and no
         // exposure adjustment is active; otherwise it is drawn through `planes`.
         let whole = own == (width, height)
@@ -13475,6 +13499,10 @@ impl Host {
                 let _zone = larp_tracy::zone!("swap chain Present");
                 let called = std::time::Instant::now();
                 crate::xefg::before_present();
+                // The frame cap (`crate::framecap`), where Reflex does not
+                // hold to it: through Streamline's swap chain one present
+                // is all of a frame's pictures.
+                crate::framecap::pace(crate::streamline::active() && crate::dlssfg::running().is_some());
                 presented(p.swap_chain.Present(0, present_flags()));
                 crate::xefg::after_present();
                 if flown != 0 {
@@ -13502,7 +13530,12 @@ impl Host {
         self.log_video_memory("right before the swap chain is made");
         // SAFETY: plain object creation for our window.
         unsafe {
-            let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
+            let mut factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
+            // With Streamline, its proxy: the swap chain made through it is
+            // Streamline's, which presents and paces DLSS-G's frames.
+            if let Some(proxy) = crate::streamline::upgrade_factory(&factory) {
+                factory = proxy;
+            }
             // Presents that the screen's refresh does not hold, where the
             // system has them ([`TEARING`]).
             let mut tearing = windows::core::BOOL(0);
@@ -14274,6 +14307,9 @@ extern "system" fn window_proc(
     if alt_enter(hwnd.0, message, wparam.0, lparam.0) {
         return LRESULT(0);
     }
+    if let Some(handled) = window_input(hwnd.0, message, wparam.0, lparam.0) {
+        return LRESULT(handled);
+    }
     // SAFETY: the default handling for our window.
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
@@ -14291,6 +14327,21 @@ extern "system" fn window_proc(
 const WM_APP_BORDERLESS: u32 = 0x8000 + 0x4C;
 
 pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lparam: isize) -> bool {
+    // F2 frees the mouse pointer and shows it over the picture; F2 again
+    // leaves it to the window (Gimzzy larp 2.0.0's).
+    if hwnd as usize == SHOWN_IN.load(Ordering::Acquire) {
+        const VK_F2: usize = 0x71;
+        if message == WM_KEYDOWN && wparam == VK_F2 {
+            if lparam & (1 << 30) == 0 {
+                toggle_free_cursor();
+            }
+            return true;
+        }
+        if message == WM_SETCURSOR && FREE_CURSOR.load(Ordering::Acquire) {
+            show_arrow();
+            return true;
+        }
+    }
     // The startup display mode (`LARP_DISPLAY_MODE`): borderless once, on the window's thread.
     if message == WM_APP_BORDERLESS {
         if WINDOWED.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
@@ -14528,4 +14579,59 @@ fn pump() {
             DispatchMessageW(&message);
         }
     }
+}
+
+/// What the input side (`larp-hle` gameinput's mouse and keyboard) does
+/// with a window message: `Some(result)` when it handled it (the procedure
+/// returns that), `None` to go on. Gimzzy larp 2.0.0's.
+pub type WindowInput = fn(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lparam: isize) -> Option<isize>;
+
+static WINDOW_INPUT: std::sync::OnceLock<WindowInput> = std::sync::OnceLock::new();
+
+/// Sets the input side's handler of window messages, once.
+pub fn on_window_input(f: WindowInput) {
+    let _ = WINDOW_INPUT.set(f);
+}
+
+/// For the procedure of a window (the title's, through `larp-hle`, or
+/// ours), after [`alt_enter`]: what the input side made of `message`.
+pub fn window_input(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lparam: isize) -> Option<isize> {
+    WINDOW_INPUT.get().and_then(|f| f(hwnd, message, wparam, lparam))
+}
+
+/// The mouse pointer, freed with F2 ([`alt_enter`]).
+static FREE_CURSOR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// F2 has freed the mouse pointer: the title is to get nothing from the mouse.
+pub fn cursor_free() -> bool {
+    FREE_CURSOR.load(Ordering::Acquire)
+}
+
+fn show_arrow() {
+    // SAFETY: the system's own arrow, set for the pointer.
+    unsafe {
+        if let Ok(arrow) = LoadCursorW(None, IDC_ARROW) {
+            SetCursor(Some(arrow));
+        }
+    }
+}
+
+fn toggle_free_cursor() {
+    let free = !FREE_CURSOR.fetch_xor(true, Ordering::AcqRel);
+    // SAFETY: plain calls on the window's own thread.
+    unsafe {
+        if free {
+            let _ = ClipCursor(None);
+            // The count of ShowCursor calls, raised until the pointer shows.
+            for _ in 0..16 {
+                if ShowCursor(true) >= 0 {
+                    break;
+                }
+            }
+            show_arrow();
+        } else {
+            SetCursor(None);
+        }
+    }
+    tracing::info!(free, "mouse pointer: F2");
 }

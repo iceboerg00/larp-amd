@@ -865,7 +865,8 @@ fn workers() -> &'static Workers {
         more: std::sync::Condvar::new(),
     });
     STARTED.call_once(|| {
-        let n = std::thread::available_parallelism().map_or(4, |n| n.get() / 4).clamp(2, 6);
+        // The pool's size from `cpus` (`LARP_THREADS_AUTO`; ported from larp-dilih).
+        let n = crate::cpus::threads(crate::cpus::Pool::Wide);
         for i in 0..n {
             let _ = std::thread::Builder::new().name(format!("larp-wide-{i}")).spawn(move || {
                 crate::host::frame_thread();
@@ -4714,6 +4715,53 @@ fn missed<M: std::ops::Deref<Target = Buffers>>(map: M, address: u64, end: u64, 
 /// a whole run.
 const WINDOW: u64 = 4 << 20;
 
+/// The grid a cut window's start keeps ([`clipped`]): the addresses in it
+/// keep their alignment to its start up to this (a constant view's 256
+/// bytes, the 64 KiB pages).
+const CLIP_GRID: u64 = 1 << 16;
+
+/// Windows cut short of taken buffers ([`clipped`]), since the start.
+pub(crate) static WINDOWS_CLIPPED: AtomicU64 = AtomicU64::new(0);
+
+/// The window `(start, len)` for a sized ask of `[address, end)`, cut short
+/// of the taken buffers it meets (`crate::wcheap`): it begins at the first
+/// [`CLIP_GRID`] line past the last taken buffer before the ask and ends
+/// where the first one after it begins. Their bytes in the window were
+/// title memory's, not what the GPU holds (`crate::regions` said each), and
+/// every refresh read them again; out of it, an ask there finds the
+/// buffer's own copy. As it was where the ask itself meets a taken buffer,
+/// or the cut would not hold the whole ask. Only for asks with a length:
+/// one without reads from its address to the window's end (root views).
+fn clipped(address: u64, end: u64, start: u64, len: u64) -> (u64, u64) {
+    let taken = crate::regions::taken_ranges_meeting(start as usize, len as usize);
+    if taken.is_empty() {
+        return (start, len);
+    }
+    let (mut low, mut high) = (start, start + len);
+    for (s, e) in taken {
+        let (s, e) = (s as u64, e as u64);
+        if e <= address {
+            low = low.max(e.next_multiple_of(CLIP_GRID));
+        } else if s >= end {
+            high = high.min(s);
+        } else {
+            return (start, len);
+        }
+    }
+    if low > address || high < end || low >= high {
+        return (start, len);
+    }
+    if WINDOWS_CLIPPED.fetch_add(1, Ordering::Relaxed) == 0 {
+        tracing::info!(
+            ask = format_args!("{address:#x}..{end:#x}"),
+            window = format_args!("{low:#x}+{:#x}", high - low),
+            was = format_args!("{start:#x}+{len:#x}"),
+            "perf: a window of title memory cut short of the GPU's buffers beside it (first time; LARP_OPT_WINDOW_CLIP)"
+        );
+    }
+    (low, high - low)
+}
+
 /// The window (start, bytes) of title memory for an ask of `[address,
 /// end)` on a grid of `grid` bytes.
 fn window_of(address: u64, end: u64, grid: u64) -> (u64, u64) {
@@ -4779,6 +4827,15 @@ fn loose(address: u64, end: u64, unsized_ask: bool) -> Option<Arc<Shadow>> {
         NULL_ASKS.fetch_add(1, Ordering::Relaxed);
         return None;
     }
+    // (`LARP_OPT_WINDOW_CLIP`) An ask with a length, itself outside taken
+    // buffers: its window cut short of the taken buffers beside it
+    // ([`clipped`]), so it holds no title bytes where the GPU owns the
+    // memory, and refreshes read none there.
+    let (start, len) = if !unsized_ask && crate::perf_flags::opt_window_clip() {
+        clipped(address, end, start, len)
+    } else {
+        (start, len)
+    };
     // Under the lock, with the handing out: see `let_go_idle`.
     let note = |shadow: &Shadow| {
         crate::host::note_used(&shadow.used);

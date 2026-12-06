@@ -30,6 +30,14 @@ pub enum Target {
     /// The render size while an upscaler of ours answers the title's, as
     /// a part of the output size (`apps/larp` `fsr_render_size`).
     UpscalerScale,
+    /// The render size while DLSS Ray Reconstruction upscales, as a part of
+    /// the output size; at default it follows [`Target::UpscalerScale`]
+    /// (`larp_gpu::dlss::ask_rr_scale`).
+    RrScale,
+    /// DLSS Ray Reconstruction's model preset (`larp_gpu::dlss::ask_rr_preset`):
+    /// 0 NVIDIA's choice, 4 D, 5 E; at default the launch's
+    /// (`LARP_DLSS_RR_PRESET`).
+    RrPreset,
     /// The driver's low latency mode (`larp_gpu::reflex`): 0 off, 1 on,
     /// 2 on with boost.
     Reflex,
@@ -59,6 +67,9 @@ pub enum Target {
     FirstPerson,
     /// Mouse and keyboard as in Darner (`larp_hle` `gameinput::mnk`): 0 off, 1 on.
     DarnerMouse,
+    /// The vehicle camera's auto-centre (`larp_hle::vehicle`, Gimzzy larp 2.0.0's): 0 on (the
+    /// title's own), 1 auto, 2 off.
+    VehicleCamera,
     /// Display language for the layer's menu, overlay and advisor
     /// (`larp_core::i18n`): index into `LANGUAGE_TAGS`, or `None` for auto.
     Language,
@@ -77,6 +88,8 @@ impl Target {
             Target::Field { .. } | Target::OutputSize { .. } => None,
             Target::Upscaler => Some("DLSS where the card has it, else FSR"),
             Target::UpscalerScale => Some("performance"),
+            Target::RrScale => Some("as Upscaler mode"),
+            Target::RrPreset => Some("the launch's, else NVIDIA's"),
             Target::Sharpening => Some("off"),
             Target::Exposure => Some("0.0 EV"),
             Target::Borderless => Some("as the window is (Alt+Enter switches)"),
@@ -88,6 +101,7 @@ impl Target {
             Target::Language => Some("English"),
             Target::FirstPerson => Some("off"),
             Target::DarnerMouse => Some("off"),
+            Target::VehicleCamera => Some("auto"),
         }
     }
 
@@ -97,6 +111,8 @@ impl Target {
         match self {
             Target::Field { .. } | Target::OutputSize { .. } => true,
             Target::UpscalerScale
+            | Target::RrScale
+            | Target::RrPreset
             | Target::Reflex
             | Target::AntiLag2
             | Target::Upscaler
@@ -108,6 +124,7 @@ impl Target {
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::DarnerMouse
+            | Target::VehicleCamera
             | Target::Language => false,
         }
     }
@@ -254,6 +271,23 @@ pub const SETTINGS: &[Setting] = &[
             c("1920x1080", size(1920, 1080)),
             c("1664x936", size(1664, 936)),
             c("1280x720", size(1280, 720)),
+            // Not in the title's list: listed in place of its SDR mode for the
+            // run (`apps/larp` `display_mode`, Series X), the interface kept
+            // at 16:9 and centred (`larp_gpu::planes`). Gimzzy larp 2.0.0's.
+            // 21:9
+            c("2560x1080", size(2560, 1080)),
+            c("3440x1440", size(3440, 1440)),
+            c("3840x1600", size(3840, 1600)),
+            c("5120x2160", size(5120, 2160)),
+            // 32:9
+            c("3840x1080", size(3840, 1080)),
+            c("5120x1440", size(5120, 1440)),
+            c("7680x2160", size(7680, 2160)),
+            // 16:10
+            c("1920x1200", size(1920, 1200)),
+            c("2560x1600", size(2560, 1600)),
+            c("2880x1800", size(2880, 1800)),
+            c("3840x2400", size(3840, 2400)),
         ],
         when: When::Start("the title makes its window and back buffers at this size once, at start"),
         env: Some("LARP_RESOLUTION"),
@@ -275,9 +309,9 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler",
         page: Page::Picture,
         label: "Upscaler",
-        about: "What upscales the picture: NVIDIA DLSS, or AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1), in place of the title's own, which renders at two thirds of the output size (off).",
+        about: "What upscales the picture: NVIDIA DLSS, or AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1), in place of the title's own, which renders at two thirds of the output size (off). dlss-rr: DLSS Ray Reconstruction (denoises and upscales from the G-buffer's guides; Super Resolution stands in where they or the camera are missing; needs nvngx_dlssd.dll beside nvngx_dlss.dll).",
         target: Target::Upscaler,
-        choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0)],
+        choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0), c("dlss-rr", 3.0)],
         when: When::Reset,
         env: Some("LARP_UPSCALER"),
     },
@@ -295,6 +329,32 @@ pub const SETTINGS: &[Setting] = &[
         ],
         when: When::Reset,
         env: Some("LARP_UPSCALER_SCALE"),
+    },
+    Setting {
+        key: "rr_mode",
+        page: Page::Picture,
+        label: "Ray Reconstruction mode",
+        about: "Render size while DLSS Ray Reconstruction upscales (upscaler dlss-rr), apart from Upscaler mode, which then sets plain DLSS's and FSR's alone: quality 0.667, balanced 0.58, performance 0.5, ultra performance 0.333; dlaa renders at the full output size (untested: the title's write-combined heap may have no room for its targets at that size). Default follows Upscaler mode.",
+        target: Target::RrScale,
+        choices: &[
+            c("dlaa", 1.0),
+            c("quality", 2.0 / 3.0),
+            c("balanced", 0.58),
+            c("performance", 0.5),
+            c("ultra performance", 1.0 / 3.0),
+        ],
+        when: When::Reset,
+        env: Some("LARP_DLSS_RR_SCALE"),
+    },
+    Setting {
+        key: "rr_preset",
+        page: Page::Picture,
+        label: "Ray Reconstruction preset",
+        about: "DLSS Ray Reconstruction's model: auto lets NVIDIA's driver pick, D and E are its transformer models (E the newer). Default is LARP_DLSS_RR_PRESET's at launch, else auto. Remakes the feature at the title's frame reset.",
+        target: Target::RrPreset,
+        choices: &[c("auto", 0.0), c("d", 4.0), c("e", 5.0)],
+        when: When::Reset,
+        env: Some("LARP_DLSS_RR_PRESET"),
     },
     Setting {
         key: "upscaler_sharpening",
@@ -415,12 +475,22 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "darner_mouse",
         page: Page::Picture,
-        label: "Mouse and keyboard (Darner)",
-        about: "The mouse turns the camera 1:1 and keys come from bindings.ini (Darner's format). Click into the window to capture the mouse; F6 lets it go; [ and ] change the sensitivity. Off: the mouse turns the right stick as before.",
+        label: "Mouse and keyboard",
+        about: "On when the launcher names a bindings.ini (Gimzzy larp 2.0.0's mouse and keyboard, from Darner): the mouse turns the camera 1:1, points and clicks on the game's menus and drags the map; keys and sensitivity are bindings.ini's (the launcher's Controls tab). F2 frees the mouse pointer. Set in the launcher; this row only says whether it is on.",
         target: Target::DarnerMouse,
         choices: SWITCH,
         when: When::Now,
         env: Some("LARP_MNK"),
+    },
+    Setting {
+        key: "vehicle_camera",
+        page: Page::Picture,
+        label: "Driving camera",
+        about: "The camera in a vehicle: auto stays where you put it for 1.5 s after you move the mouse, then centres smoothly; off never re-centres; on is the title's own. Build 1.0.2.1 only (Gimzzy larp 2.0.0's).",
+        target: Target::VehicleCamera,
+        choices: &[c("on", 0.0), c("auto", 1.0), c("off", 2.0)],
+        when: When::Now,
+        env: Some("LARP_VEHICLE_AUTO_CENTER"),
     },
     Setting {
         key: "scaling_mode",
