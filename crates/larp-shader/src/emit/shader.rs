@@ -26,6 +26,10 @@ pub const ROOT_CBV_SPACE: u32 = 1;
 pub const SLOT_STRIDES: u8 = 255;
 /// Dwords of the [`SLOT_STRIDES`] buffer: heap indices are clamped to it.
 pub const SLOT_STRIDES_COUNT: u32 = 1 << 21;
+/// Sentinel written into [`SLOT_STRIDES`] (`t255`) for a constant buffer view
+/// (`View::Constant`), distinguishing a genuine CBV from a non-buffer / null /
+/// texture slot (`0`) in shaders that index `ResourceHeap`.
+pub const SLOT_STRIDE_CBV: u32 = u32::MAX;
 
 /// The root SRV `t<SLOT_SHIFTS>` in [`ROOT_CBV_SPACE`] of a shader that
 /// reads a buffer through a descriptor from a table or the view heap: a raw
