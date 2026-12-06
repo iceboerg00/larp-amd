@@ -45,8 +45,9 @@ const HIGH_DYNAMIC_RANGE: u32 = 1 << 5;
 const NO_SWAP_CHAIN: u32 = 1 << 3;
 
 /// `FFX_FRAMEGENERATION_VERSION`: the headers these descriptions are from
-/// (4.0.2).
+/// (4.0.2), with fallback to 4.0.1 for runtimes that reject 4.0.2.
 const HEADERS_VERSION: u32 = (4 << 22) | 2;
+const HEADERS_VERSION_401: u32 = (4 << 22) | 1;
 
 /// `FfxApiBackbufferTransferFunction`.
 const TRANSFER_SRGB: u32 = 0;
@@ -278,11 +279,11 @@ impl Context {
         let api = ffx::api().ok_or("no FidelityFX runtime")?;
         // One creation, with the chain made anew for it: the version of the headers, the
         // pinned version if any (`LARP_FSR_FG_VERSION`), the backend.
-        let create = |pin: Option<u64>| -> Result<(u32, ffx::Context), String> {
+        let create = |pin: Option<u64>, headers_ver: u32| -> Result<(u32, ffx::Context), String> {
             let mut backend = ffx::backend().ok_or("no host device")?;
             let mut over = OverrideVersion { header: Header { kind: ffx::OVERRIDE_VERSION, next: &mut backend.header }, id: pin.unwrap_or(0) };
             let after: *mut Header = if pin.is_some() { &mut over.header } else { &mut backend.header };
-            let mut version = CreateVersion { header: Header { kind: ffx::CREATE_FRAMEGENERATION_VERSION, next: after }, version: HEADERS_VERSION };
+            let mut version = CreateVersion { header: Header { kind: ffx::CREATE_FRAMEGENERATION_VERSION, next: after }, version: headers_ver };
             let mut desc = CreateDesc {
                 header: Header { kind: ffx::CREATE_FRAMEGENERATION, next: &mut version.header },
                 flags,
@@ -296,12 +297,20 @@ impl Context {
             let result = unsafe { (api.create)(&mut handle, &mut desc.header, std::ptr::null()) };
             Ok((result, handle))
         };
+        let create_with_fallback = |pin: Option<u64>| -> Result<(u32, ffx::Context), String> {
+            let (result, handle) = create(pin, HEADERS_VERSION)?;
+            if result == ffx::PARAMETER {
+                tracing::info!("FSR frame generation: runtime rejected headers 4.0.2 (PARAMETER); retrying with 4.0.1");
+                return create(pin, HEADERS_VERSION_401);
+            }
+            Ok((result, handle))
+        };
         let pinned = pinned_version();
-        let (mut result, mut handle) = create(pinned.as_ref().map(|(id, _)| *id))?;
+        let (mut result, mut handle) = create_with_fallback(pinned.as_ref().map(|(id, _)| *id))?;
         if pinned.is_some() && (result != OK || handle.is_null()) {
             // The pin refused: the runtime's own pick, as without the switch.
             tracing::warn!(result, "FSR frame generation: the pinned version was refused; made with the newest instead");
-            (result, handle) = create(None)?;
+            (result, handle) = create_with_fallback(None)?;
         }
         if result != OK || handle.is_null() {
             return Err(format!("the context could not be made (FidelityFX {result})"));
