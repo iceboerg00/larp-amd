@@ -104,6 +104,10 @@ Match the **`+0x...`** offset after `dll` to the table below:
 - **Controller / Keyboard / Mouse Doesn't Respond at Title Screen:**
   - Wait for the pipeline compilation counter at the top of the screen to finish! Input is intentionally held until all queued pipelines finish compiling.
   - If a controller still doesn't respond afterward, close **Steam** (Steam Input hijacks controllers) and **DS4Windows** (not needed — DualSense & DS4 work natively in Enhanced `larp.exe`).
+- **RX 9000 picture is black:**
+  - On an RX 9070 XT the frame stayed black until `options.ini` had `wave_lanes = 32`. The next launch retranslates shaders and can sit on the compile counter for 20–30 minutes.
+- **A new cutscene drops frames and the audio stutters with them:**
+  - The title thread compiles that graphics pipeline before the frame can present, so the picture and the audio stall together. On an RX 9070 XT that was a drop to about 10–18 fps the first time through a cutscene, with gameplay still at 60, and the same scene is fine once the pipeline is cached. `LARP_PIPELINE_WAIT_MS=8` removed the stall and skipped a one-shot skin shader, which stayed glossy until the next launch with the variable unset.
 - **1440p Monitor Shows a White Picture When Pressing `Alt+Enter` on `series-x.cmd`:**
   - Known quirk when stretching a `3840x2160` Series X swapchain via `Alt+Enter` on certain `2560x1440` displays (opening the pause menu temporarily restores it).
   - **Workaround:** Play in the normal window (Windows DWM scales it cleanly without white-out), use a third-party borderless window utility (e.g. Borderless Gaming), or run `series-s.cmd`.

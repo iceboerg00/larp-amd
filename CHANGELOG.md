@@ -3,6 +3,14 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+- **HDR when the first GPU is the integrated one.** `LARP_HDR=1` read adapter 0, output 0. On a Ryzen 7 9800X3D that is the iGPU (400 nits, about 254 full frame), so the RX 9070 XT's display was never queried. The layer now walks every adapter and output and keeps the HDR output with the highest peak.
+
+### Added
+- Troubleshooting: an RX 9070 XT stays black until `wave_lanes = 32` (the next start retranslates every shader, 20 to 30 minutes). A first cutscene stalls the frame and the audio together while a new pipeline compiles (about 10 to 18 fps, gameplay still at 60, fine once cached). `LARP_PIPELINE_WAIT_MS=8` skipped a one-shot skin shader and left it glossy until the next launch with the variable unset.
+
 ## [2026.12.05-amd-4.1] – 2026-12-05
 
 ### Fixed
