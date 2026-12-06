@@ -11929,8 +11929,109 @@ pub(crate) fn present_flags() -> DXGI_PRESENT {
     if TEARING.load(Ordering::Relaxed) { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) }
 }
 
+/// The plain present with a present queue of its own ([`Host::present_queue`]):
+/// only that queue may write the swap chain's buffers (it alone waits for a
+/// buffer to leave the screen), so the present's copy on the graphics queue
+/// draws into a picture of ours, and a list on the present queue copies it
+/// into the buffer. Two pictures in turn, each with the value of `fence`
+/// behind the last copy that read it.
+struct Relay {
+    pictures: [Option<ID3D12Resource>; 2],
+    made_for: (u32, u32, i32),
+    read_until: [u64; 2],
+    turn: usize,
+    fence: ID3D12Fence,
+    sent: u64,
+    lists: Vec<(ID3D12CommandAllocator, ID3D12GraphicsCommandList, u64)>,
+}
+
+impl Relay {
+    fn new(device: &ID3D12Device) -> windows::core::Result<Relay> {
+        // SAFETY: plain object creation.
+        let fence = unsafe { device.CreateFence::<ID3D12Fence>(0, D3D12_FENCE_FLAG_NONE) }?;
+        Ok(Relay { pictures: [None, None], made_for: (0, 0, 0), read_until: [0; 2], turn: 0, fence, sent: 0, lists: Vec::new() })
+    }
+
+    /// The next picture to draw the present into, of the buffers' size and
+    /// format; the graphics queue is put behind the present queue's last
+    /// read of it.
+    fn picture(&mut self, host: &Host, width: u32, height: u32, format: DXGI_FORMAT) -> Option<(usize, ID3D12Resource)> {
+        if self.made_for != (width, height, format.0) {
+            // The ones of another size may still be read.
+            host.present_idle();
+            let desc = D3D12_RESOURCE_DESC {
+                Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                Width: u64::from(width),
+                Height: height,
+                DepthOrArraySize: 1,
+                MipLevels: 1,
+                Format: format,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                ..Default::default()
+            };
+            let made = [crate::dlssfg::texture(&desc, D3D12_RESOURCE_STATE_COMMON), crate::dlssfg::texture(&desc, D3D12_RESOURCE_STATE_COMMON)];
+            if made.iter().any(Option::is_none) {
+                tracing::warn!(width, height, "swap chain: no pictures of ours for the present queue");
+                return None;
+            }
+            self.pictures = made;
+            self.made_for = (width, height, format.0);
+            self.read_until = [0; 2];
+        }
+        self.turn ^= 1;
+        host.graphics_wait(&self.fence, self.read_until[self.turn]);
+        Some((self.turn, self.pictures[self.turn].clone()?))
+    }
+
+    /// On the present queue, behind everything sent to the graphics queue:
+    /// picture `turn` into `back`, the swap chain's current buffer.
+    fn copy(&mut self, host: &Host, turn: usize, back: &ID3D12Resource) -> windows::core::Result<()> {
+        let Some(picture) = self.pictures[turn].clone() else { return Ok(()) };
+        // SAFETY: a plain query; our lists, run once their last run is behind
+        // our fence; our picture and the swap chain's buffer.
+        unsafe {
+            let finished = self.fence.GetCompletedValue();
+            let index = match self.lists.iter().position(|l| l.2 <= finished) {
+                Some(i) => i,
+                None => {
+                    let allocator: ID3D12CommandAllocator = host.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
+                    let list: ID3D12GraphicsCommandList =
+                        host.device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
+                    list.Close()?;
+                    self.lists.push((allocator, list, 0));
+                    self.lists.len() - 1
+                }
+            };
+            let (allocator, list, sent) = &mut self.lists[index];
+            allocator.Reset()?;
+            list.Reset(&*allocator, None)?;
+            list.ResourceBarrier(&[
+                transition(back, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST),
+                transition(&picture, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE),
+            ]);
+            list.CopyResource(back, &picture);
+            list.ResourceBarrier(&[
+                transition(back, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT),
+                transition(&picture, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON),
+            ]);
+            list.Close()?;
+            host.present_behind_graphics();
+            host.present_queue.ExecuteCommandLists(&[Some(list.cast()?)]);
+            self.sent += 1;
+            host.present_queue.Signal(&self.fence, self.sent)?;
+            *sent = self.sent;
+            self.read_until[turn] = self.sent;
+        }
+        Ok(())
+    }
+}
+
 struct Presenter {
     swap_chain: IDXGISwapChain3,
+    /// With a present queue of its own: the plain present's way into the
+    /// swap chain's buffers.
+    relay: Option<Relay>,
     width: u32,
     height: u32,
     format: DXGI_FORMAT,
@@ -12569,6 +12670,13 @@ impl Host {
             let Ok(back) = p.swap_chain.GetBuffer::<ID3D12Resource>(index) else {
                 return None;
             };
+            // With a present queue of its own the copy draws into a picture of ours,
+            // which that queue copies into the buffer below ([`Relay`]).
+            let relayed = match p.relay.as_mut() {
+                Some(relay) => Some(relay.picture(self, width, height, format)?),
+                None => None,
+            };
+            let target = relayed.as_ref().map_or_else(|| back.clone(), |(_, picture)| picture.clone());
             // Sent ahead ([`late`]) unless the frame is to be
             // read back at once (a saved or listed frame): then a list of
             // its own, one whose last flight has finished or a new one.
@@ -12607,27 +12715,27 @@ impl Host {
             let drawn = !whole || !over.is_empty();
             let mut state = D3D12_RESOURCE_STATE_PRESENT;
             let to = |state: &mut D3D12_RESOURCE_STATES, next: D3D12_RESOURCE_STATES| {
-                list.ResourceBarrier(&[transition(&back, *state, next)]);
+                list.ResourceBarrier(&[transition(&target, *state, next)]);
                 *state = next;
             };
             if whole {
                 to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
-                list.CopyResource(&back, texture);
+                list.CopyResource(&target, texture);
             }
             if drawn {
                 to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
                 if !whole {
-                    crate::planes::record(self, list, &back, [width, height], format, texture, format, false);
+                    crate::planes::record(self, list, &target, [width, height], format, texture, format, false);
                 }
                 for plane in &over {
-                    crate::planes::record(self, list, &back, [width, height], format, &plane.0.texture, plane.1, true);
+                    crate::planes::record(self, list, &target, [width, height], format, &plane.0.texture, plane.1, true);
                 }
             }
             let capture = crate::capture::wanted(frame)
                 .then(|| {
                     if drawn {
                         to(&mut state, D3D12_RESOURCE_STATE_COPY_SOURCE);
-                        crate::capture::read_back(&self.device, list, &back)
+                        crate::capture::read_back(&self.device, list, &target)
                     } else {
                         crate::capture::read_back(&self.device, list, texture)
                     }
@@ -12638,14 +12746,14 @@ impl Host {
             }
             // The layer's panel over the frame, if one shows.
             let overlay =
-                if crate::overlay::shown() { crate::overlay::record(self, list, &back, format, width, height) } else { None };
+                if crate::overlay::shown() { crate::overlay::record(self, list, &target, format, width, height) } else { None };
             #[cfg(feature = "diagnostics")]
             let probe = if slot.is_some() { None } else { crate::capture::probe(&self.device, list, texture) };
             // Diagnostics: rows for the pass recorder's flash detector.
             #[cfg(feature = "diagnostics")]
             let rows = crate::passrec::rows(list, texture, frame);
             crate::barriers::record_textures(list, &unread);
-            list.ResourceBarrier(&[transition(&back, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT)]);
+            list.ResourceBarrier(&[transition(&target, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT)]);
             crate::cardzones::layer_close(list);
             copy.close();
             let flown = match slot {
@@ -12673,7 +12781,11 @@ impl Host {
                 let called = std::time::Instant::now();
                 // The copy above ran on the graphics queue; the swap chain
                 // presents on its own.
-                self.present_behind_graphics();
+                if let (Some(relay), Some((turn, _))) = (p.relay.as_mut(), relayed.as_ref()) {
+                    if let Err(e) = relay.copy(self, *turn, &back) {
+                        tracing::warn!(error = %e, "swap chain: the present queue's copy did not run");
+                    }
+                }
                 presented(p.swap_chain.Present(0, present_flags()));
                 if flown != 0 {
                     present_ahead(flown, air, called.elapsed());
@@ -12776,8 +12888,10 @@ impl Host {
                 "swap chain: presenting to a window"
             );
             self.log_video_memory("right after the swap chain is made");
+            let relay = if self.present_own { Some(Relay::new(&self.device)?) } else { None };
             Ok(Presenter {
                 swap_chain,
+                relay,
                 width,
                 height,
                 format,
