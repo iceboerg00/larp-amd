@@ -103,6 +103,16 @@ pub(crate) struct Host {
     tiles_fence: ID3D12Fence,
     tiles_sent: std::sync::atomic::AtomicU64,
     tiles_waited: std::sync::atomic::AtomicU64,
+    /// The queue the swap chain presents on ([`Host::present_queue`]): a
+    /// direct queue of its own at high priority, so that a picture frame
+    /// generation shows between two of the title's frames is not held behind
+    /// the next frame's work on the graphics queue (`LARP_PRESENT_QUEUE=0`:
+    /// the graphics queue itself). Its fence and the last value signalled on
+    /// it ([`Host::present_idle`]).
+    present_queue: ID3D12CommandQueue,
+    present_own: bool,
+    present_fence: ID3D12Fence,
+    present_sent: std::sync::atomic::AtomicU64,
     /// Waited on under the submission lock, for `fences[GRAPHICS]`.
     event: HANDLE,
     /// The size of a render target descriptor, for the slots of the
@@ -1497,6 +1507,22 @@ fn create() -> windows::core::Result<Host> {
         })?;
         let copy_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
         let tiles_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
+        let present_own = std::env::var("LARP_PRESENT_QUEUE").map_or(true, |v| v.trim() != "0");
+        let present_queue: ID3D12CommandQueue = if present_own {
+            device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
+                Type: D3D12_COMMAND_LIST_TYPE_DIRECT,
+                Priority: D3D12_COMMAND_QUEUE_PRIORITY_HIGH.0,
+                ..Default::default()
+            })?
+        } else {
+            queue.clone()
+        };
+        let present_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
+        tracing::info!(
+            own = present_own,
+            "host device: presents on {} (LARP_PRESENT_QUEUE)",
+            if present_own { "a queue of their own at high priority" } else { "the graphics queue" }
+        );
         let event = CreateEventW(None, false, false, None)?;
         let rtv_size = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
         let adapter = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))
@@ -1549,6 +1575,10 @@ fn create() -> windows::core::Result<Host> {
             tiles_fence,
             tiles_sent: std::sync::atomic::AtomicU64::new(0),
             tiles_waited: std::sync::atomic::AtomicU64::new(0),
+            present_queue,
+            present_own,
+            present_fence,
+            present_sent: std::sync::atomic::AtomicU64::new(0),
             event,
             rtv_size,
             messages,
@@ -8392,12 +8422,85 @@ impl Host {
         drop(submitted);
     }
 
+    /// Graphics queue `GRAPHICS` runs nothing sent to it from here on before
+    /// `fence` reaches `value` (frame generation: before its next generation
+    /// writes pictures the present queue may still read).
+    pub(crate) fn graphics_wait(&self, fence: &ID3D12Fence, value: u64) {
+        // SAFETY: plain queries and a wait on our queue for a fence whose
+        // signal is on another queue already.
+        unsafe {
+            if value == 0 || fence.GetCompletedValue() >= value {
+                return;
+            }
+            if let Err(e) = self.queues[crate::queues::GRAPHICS].Wait(fence, value) {
+                tracing::warn!(error = %e, "frame generation: the graphics queue could not be told to wait");
+            }
+        }
+    }
+
+    /// Runs `list`, a closed list of ours that writes the swap chain's
+    /// buffer, on the present queue once `after` reaches `after_value` (0:
+    /// at once), and signals `fence` with `value` behind it.
+    pub(crate) fn run_on_present(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        after: &ID3D12Fence,
+        after_value: u64,
+        fence: &ID3D12Fence,
+        value: u64,
+    ) -> windows::core::Result<()> {
+        // SAFETY: a closed list, our queue and the caller's fences.
+        unsafe {
+            if after_value != 0 && after.GetCompletedValue() < after_value {
+                self.present_queue.Wait(after, after_value)?;
+            }
+            self.present_queue.ExecuteCommandLists(&[Some(list.cast()?)]);
+            self.present_queue.Signal(fence, value)?;
+        }
+        Ok(())
+    }
+
+    /// The present queue runs nothing sent to it from here on before the
+    /// graphics queue has run everything sent to it so far (the plain
+    /// present, whose copy runs on the graphics queue).
+    fn present_behind_graphics(&self) {
+        if !self.present_own {
+            return;
+        }
+        let value = self.signalled[crate::queues::GRAPHICS].load(Ordering::Acquire);
+        // SAFETY: a plain query and a wait on our queue for a value whose
+        // signal is on the graphics queue.
+        unsafe {
+            if value == 0 || self.fences[crate::queues::GRAPHICS].GetCompletedValue() >= value {
+                return;
+            }
+            if let Err(e) = self.present_queue.Wait(&self.fences[crate::queues::GRAPHICS], value) {
+                tracing::warn!(error = %e, "swap chain: the present queue could not be told to wait");
+            }
+        }
+    }
+
+    /// Waits until everything sent to the present queue has run (bounded: a
+    /// removed device never signals).
+    pub(crate) fn present_idle(&self) {
+        let value = self.present_sent.fetch_add(1, Ordering::AcqRel) + 1;
+        // SAFETY: our queue and its fence.
+        if unsafe { self.present_queue.Signal(&self.present_fence, value) }.is_err() {
+            return;
+        }
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        // SAFETY: a plain query.
+        while unsafe { self.present_fence.GetCompletedValue() } < value && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_micros(200));
+        }
+    }
+
     /// Runs `list`, a closed list of frame generation's
     /// (`crate::dlssfg`), on the graphics queue, behind everything sent to
     /// it so far, and signals `fence` with `value` behind it. The list
     /// reads the texture the title presents and textures of the caller's
-    /// own, and writes those and the swap chain's buffer: nothing a flight
-    /// lands, so it is no flight and nothing settles for it.
+    /// own, and writes those: nothing a flight lands, so it is no flight and
+    /// nothing settles for it.
     pub(crate) fn run_own(&self, list: &ID3D12GraphicsCommandList, fence: &ID3D12Fence, value: u64) -> windows::core::Result<()> {
         // SAFETY: a closed list, our queue and the caller's fence.
         unsafe {
@@ -11802,7 +11905,10 @@ pub(crate) fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
     })
 }
 
-const BUFFERS: u32 = 2;
+/// Three: with frame generation two pictures are shown to each of the
+/// title's frames, and the next one's copy need not wait for the one
+/// before to leave the screen.
+const BUFFERS: u32 = 3;
 
 /// Whether the swap chain was made to present without waiting for the
 /// screen's refresh and with tearing allowed (the system says it can:
@@ -12424,6 +12530,7 @@ impl Host {
             // Presents sent ahead hold back buffers until they have run.
             settle_now(WHY_SYNC);
             crate::dlssfg::before_resize();
+            self.present_idle();
             // SAFETY: no back buffer is held; every submission was waited for.
             let resized = unsafe {
                 p.swap_chain
@@ -12564,6 +12671,9 @@ impl Host {
             {
                 let _zone = larp_tracy::zone!("swap chain Present");
                 let called = std::time::Instant::now();
+                // The copy above ran on the graphics queue; the swap chain
+                // presents on its own.
+                self.present_behind_graphics();
                 presented(p.swap_chain.Present(0, present_flags()));
                 if flown != 0 {
                     present_ahead(flown, air, called.elapsed());
@@ -12617,7 +12727,7 @@ impl Host {
                 ..Default::default()
             };
             let swap_chain = factory
-                .CreateSwapChainForHwnd(&self.queues[crate::queues::GRAPHICS], hwnd, &desc, None, None)?
+                .CreateSwapChainForHwnd(&self.present_queue, hwnd, &desc, None, None)?
                 .cast::<IDXGISwapChain3>()?;
             crate::hdr::apply_swap_chain(&swap_chain, format);
             // DXGI's own Alt+Enter puts the swap chain into its full-screen
