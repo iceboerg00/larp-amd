@@ -169,6 +169,20 @@ function Get-Choice([string]$key) { $c = $choices[$key]; $c.Tag[$c.SelectedIndex
 
 # --- the game's own settings (data\7952987A\settings.ini): the same values F10 shows and changes ---
 $gameRows = Read-GameSettings $gameIni
+# The ray-tracing rows, by key: a settings file the game wrote before it had its own [ray_tracing] section
+# (it moves them there at its next start) still shows them together here.
+$rtKeys = @('rt_preset', 'bvh_quality', 'rt_directional_shadows', 'rt_local_shadows', 'rt_lod_light_shadows', 'rt_dynamic_shadows',
+    'global_illumination_quality', 'reflection_quality', 'mirror_quality', 'directional_shadow_quality', 'local_shadow_quality',
+    'shadow_soft_shadows', 'directional_screen_space_shadow_quality')
+foreach ($r in $gameRows) { if ($r.Key -in $rtKeys) { $r.Section = 'ray_tracing' } }
+if ($gameRows.Count -gt 0 -and -not ($gameRows | Where-Object { $_.Key -eq 'rt_preset' })) {
+    $gameRows.Insert(0, [pscustomobject]@{ Section = 'ray_tracing'; Key = 'rt_preset'; Value = 'default'; Label = 'All ray tracing'
+        About = 'Sets every row of this section (Low to Ultra) to one level, the switches on above Low; Default puts every one back to the game''s own (the console''s).'
+        Items = @('default', 'low', 'medium', 'high', 'ultra'); When = 'Takes effect at once.' })
+}
+# In the order the game lists them (the preset first).
+$gameRows = [System.Collections.Generic.List[object]]@(@($gameRows | Where-Object { $_.Section -ne 'ray_tracing' }) +
+    @($rtKeys | ForEach-Object { $k = $_; $gameRows | Where-Object { $_.Key -eq $k } }))
 $gameChoices = [ordered]@{}   # settings.ini key -> its ComboBox (items in .Tag, first value in .AccessibleName)
 $tips = New-Object System.Windows.Forms.ToolTip
 $tips.AutoPopDelay = 30000
