@@ -799,6 +799,9 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
         }
     }
     let waited = started.elapsed();
+    if waited >= Duration::from_millis(20) {
+        crate::hitch::note("a draw or dispatch waited for its pipeline", Some(waited));
+    }
     if long_in_play(waited, holding_input()) {
         // Said for the first 16 and then at each power of two: which pipeline
         // a frame of the world stood for, and whether this thread made it.

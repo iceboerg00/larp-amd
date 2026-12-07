@@ -889,6 +889,44 @@ struct Feature {
     /// map points at (world to view, view to clip), kept while it lives.
     rr: bool,
     camera: Mutex<[[[f32; 4]; 4]; 2]>,
+    /// The context's flags and the preset it was made with: a spare
+    /// ([`SPARE`]) serves a new context only with the same.
+    ctx_flags: u32,
+    preset: u32,
+}
+
+/// Features of contexts the title destroyed, kept for the next context
+/// that asks for the same (sizes, flags, preset, kind): the title remakes
+/// its upscaler context at frame resets (scene changes, cutscenes, HDR),
+/// and making a DLSS feature takes the render thread 1.5 to 2 s, a hitch
+/// each time. A feature made anew (nothing here fitted) lets the spares go.
+static SPARE: Mutex<Vec<Arc<Feature>>> = Mutex::new(Vec::new());
+static REUSED: AtomicU64 = AtomicU64::new(0);
+
+impl Drop for Context {
+    fn drop(&mut self) {
+        let feature = self.feature.get_mut().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(f) = feature {
+            let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
+            spare.push(f);
+            // At most two: Super Resolution's and Ray Reconstruction's.
+            while spare.len() > 2 {
+                spare.remove(0);
+            }
+        }
+    }
+}
+
+/// The preset a feature is made with now.
+fn current_preset(ngx: &Ngx, rr: bool) -> u32 {
+    if rr {
+        match ASKED_RR_PRESET.load(Relaxed) {
+            RR_PRESET_LAUNCH => ngx.rr_preset,
+            asked => asked,
+        }
+    } else {
+        ngx.preset
+    }
 }
 
 impl Drop for Feature {
@@ -1079,6 +1117,7 @@ pub extern "system" fn create_context(context: *mut *mut c_void, desc: *const u8
         max_upscale = format_args!("{}x{}", ctx.max_upscale[0], ctx.max_upscale[1]),
         "upscaler: the title made its FidelityFX context"
     );
+    crate::hitch::note("the title remade its upscaler context (its frame reset)", None);
     // SAFETY: the title's slot for the context.
     unsafe { context.write(Box::into_raw(Box::new(ctx)).cast()) };
     code
@@ -1295,14 +1334,7 @@ fn make_feature(
             c"DLSS.Hint.Render.Preset.UltraQuality",
         ]
     };
-    let preset = if rr {
-        match ASKED_RR_PRESET.load(Relaxed) {
-            RR_PRESET_LAUNCH => ngx.rr_preset,
-            asked => asked,
-        }
-    } else {
-        ngx.preset
-    };
+    let preset = current_preset(ngx, rr);
     for hint in hints {
         map.set_u32(hint, preset);
     }
@@ -1315,9 +1347,11 @@ fn make_feature(
         }
     };
     memory("right before the DLSS feature is made");
+    let began = std::time::Instant::now();
     // SAFETY: an open host list, a map of the core's and its out pointer.
     let feature = if rr { NGX_FEATURE_RAY_RECONSTRUCTION } else { NGX_FEATURE_SUPER_SAMPLING };
     let result = unsafe { (ngx.create)(list, feature, params, &mut handle) };
+    crate::hitch::note(if rr { "DLSS Ray Reconstruction feature made" } else { "DLSS feature made" }, Some(began.elapsed()));
     memory("right after the DLSS feature is made");
     if !succeeded(result) || handle.is_null() {
         // SAFETY: a map from `allocate`.
@@ -1343,6 +1377,8 @@ fn make_feature(
         auto_exposure,
         rr,
         camera: Mutex::new([[[0.0; 4]; 4]; 2]),
+        ctx_flags: ctx.flags,
+        preset,
     })
 }
 
@@ -1528,12 +1564,43 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             });
             let asked = (wanted_render, upscale, auto_exposure, rr);
             let mut refused = ctx.refused.lock().unwrap_or_else(|e| e.into_inner());
+            // A spare of a context the title destroyed, made for the same.
+            let spare = if fits {
+                None
+            } else {
+                let mut spares = SPARE.lock().unwrap_or_else(|e| e.into_inner());
+                let at = spares.iter().position(|f| {
+                    f.output == upscale
+                        && wanted_render[0] <= f.render[0]
+                        && wanted_render[1] <= f.render[1]
+                        && (f.auto_exposure || !auto_exposure)
+                        && f.rr == rr
+                        && f.ctx_flags == ctx.flags
+                        && f.preset == current_preset(ngx, rr)
+                });
+                at.map(|i| spares.remove(i))
+            };
             if fits {
                 (slot.clone(), None)
+            } else if let Some(feature) = spare {
+                let n = REUSED.fetch_add(1, Relaxed) + 1;
+                tracing::info!(
+                    render = format_args!("{}x{}", feature.render[0], feature.render[1]),
+                    output = format_args!("{}x{}", feature.output[0], feature.output[1]),
+                    ray_reconstruction = rr,
+                    reused = n,
+                    "DLSS: the feature of the title's last context taken again (no new feature, no hitch)"
+                );
+                crate::hitch::note("DLSS feature of the last context reused", None);
+                let old = std::mem::replace(&mut *slot, Some(feature.clone()));
+                (Some(feature), old)
             } else if *refused == Some(asked) {
                 (None, slot.take())
             } else {
                 made_here = true;
+                // Nothing kept fitted: the spares go before a new one takes the card's memory.
+                let spares = std::mem::take(&mut *SPARE.lock().unwrap_or_else(|e| e.into_inner()));
+                drop(spares);
                 let made = {
                     let _held = lock();
                     make_feature(ngx, ctx, raw, wanted_render, upscale, auto_exposure, rr)

@@ -98,7 +98,10 @@ static PERCENT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new
 pub fn ask_percent(percent: u32) {
     let p = if percent == 0 { 0 } else { percent.clamp(50, 90) };
     if PERCENT.swap(p, Relaxed) != p {
-        tracing::info!(percent = p, "card memory: video memory limit (0: none); the lower of it and the system's budget holds");
+        tracing::info!(
+            percent = p,
+            "card memory: video memory limit (0: none); with one, it is the budget (in place of --card-budget), the system's still holding above it"
+        );
     }
 }
 
@@ -188,10 +191,11 @@ fn look() -> (Option<Figures>, u64) {
     if l.at.is_some_and(|at| l.frame == frame && at.elapsed() < HELD) {
         return (l.figures, l.heaps);
     }
+    // The video memory limit, where set, is the budget (the player's latest word, live in F10);
+    // the launch's fixed budget (`--card-budget`) holds only without it.
     let asked = match (ASKED.load(Relaxed), percent_cap()) {
-        (0, cap) => cap,
         (asked, 0) => asked,
-        (asked, cap) => asked.min(cap),
+        (_, cap) => cap,
     };
     l.figures = crate::host::host().and_then(|h| h.video_memory()).map(|[system, used, ..]| Figures {
         budget: if asked == 0 { system } else { system.min(asked) },

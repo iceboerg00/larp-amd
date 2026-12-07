@@ -1229,6 +1229,7 @@ fn make_feature(list: &ID3D12GraphicsCommandList, made: Made) -> Option<Feature>
         },
     };
     memory("right after the frame generation feature is made");
+    crate::hitch::note("frame generation feature made", None);
     let of = of?;
     FEATURES[made.generator.index()].fetch_add(1, Relaxed);
     match &of {
