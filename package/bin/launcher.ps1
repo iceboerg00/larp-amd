@@ -390,6 +390,9 @@ $actions = @{
         DpadRight = @('Detonate (hold: partner)', 'Right indicator'); Move = @('Move', 'Steer'); Look = @('Camera', 'Camera'); Sprint = @('Run, sprint (LS)', '-')
     }
 }
+# The right stick's movement is the mouse, through the game's own look (1:1, on foot, aiming and in
+# vehicles): the Look rows are only for keys as well (a plane's pitch and roll with Vehicle keys on).
+$actions.default.Look = @('Camera: the mouse (1:1)', 'Camera: the mouse; plane: pitch/roll keys')
 $actions.classic = @{}
 foreach ($k in $actions.default.Keys) { $actions.classic[$k] = $actions.default[$k] }
 $actions.classic.A = @('Run / sprint', 'Handbrake'); $actions.classic.X = @('Jump / climb', 'Plane: yaw left')
@@ -403,7 +406,7 @@ $rows = @(
     @('LS', 'Left stick click', 'LS'), @('RS', 'Right stick click', 'RS'),
     @('View', 'View', 'View'), @('Menu', 'Menu', 'Menu'),
     @('DpadUp', 'D-pad up', 'DpadUp'), @('DpadDown', 'D-pad down', 'DpadDown'), @('DpadLeft', 'D-pad left', 'DpadLeft'), @('DpadRight', 'D-pad right', 'DpadRight'),
-    @('LookUp', 'Right stick up (keys)', 'Look'), @('LookDown', 'Right stick down (keys)', 'Look'), @('LookLeft', 'Right stick left (keys)', 'Look'), @('LookRight', 'Right stick right (keys)', 'Look')
+    @('LookUp', 'Right stick up (extra keys)', 'Look'), @('LookDown', 'Right stick down (extra keys)', 'Look'), @('LookLeft', 'Right stick left (extra keys)', 'Look'), @('LookRight', 'Right stick right (extra keys)', 'Look')
 )
 
 $rowNames = @($rows | ForEach-Object { $_[0] })
@@ -489,7 +492,7 @@ $kNative = New-Check '1:1 aim (native)' 95 120
 $kMenu = New-Check 'Mouse in menus and map' 220 165
 $kVehicle = New-Check 'Vehicle keys (W/S throttle, mouse shoots)' 390 270
 $sy += 28
-Add-Label 'F2 frees the mouse pointer and takes it back. Vehicle keys: in a car W and S are RT and LT, the mouse buttons RB and LB; flying, A/D yaw and the look keys pitch and roll.' $sy 10 560 $true 34 | Out-Null
+Add-Label 'The right stick is the mouse: it turns the camera 1:1 through the game''s own look, on foot and in vehicles (no stick emulation, so its rows need no keys). F2 frees the pointer. Vehicle keys: in a car W/S are throttle and brake, the mouse buttons shoot; flying, A/D yaw and the look keys pitch and roll.' $sy 10 560 $true 48 | Out-Null
 
 # The controller, drawn beside the keys: each control's action in the chosen scheme and the keys bound to it.
 $pad = New-Object System.Windows.Forms.Panel

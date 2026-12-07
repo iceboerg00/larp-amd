@@ -210,6 +210,8 @@ Turn it on with *Mouse and keyboard → On* (Game tab). Set the game's control s
 
 **Flying:** A/D yaw, and the look keys (if you bind them) pitch and roll.
 
+**The right stick is the mouse.** It turns the camera 1:1 through the game's own look input, on foot, aiming and in vehicles, so there is no stick emulation and the right-stick rows need no keys. You can still bind keys to them (Controls tab, *Right stick … (extra keys)*): with vehicle keys on, those keys pitch and roll an aircraft. How the camera re-centres behind a car is set by *Driving camera* (Display tab).
+
 **F2** frees the mouse pointer (to use other windows) and takes it back.
 
 ---
@@ -278,8 +280,9 @@ Turn it on with *Mouse and keyboard → On* (Game tab). Set the game's control s
 You need Windows, the [Rust toolchain](https://rustup.rs) (the version is pinned by `rust-toolchain.toml`) and the Visual Studio C++ build tools.
 
 ```
-build-larp.cmd            builds target\release\larp.exe
-build-larp.cmd -Install   also copies it into ..\..\larp-amd-fix-4.5\bin
+build-larp.cmd             builds, then deploys a clean package (scripts, fresh options.ini and
+                          bindings.ini, larp.exe, shader-replace) to the install folder set at its top
+build-larp.cmd "D:\folder" builds and deploys there;  build-larp.cmd -NoDeploy builds only
 ```
 
 The launcher and scripts are in `package/`; `package/PACKAGING.txt` lists what goes into a release zip. Use `bin\shader-replace` from the same build as `larp.exe` (`target\shader-replace`).
