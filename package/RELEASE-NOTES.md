@@ -14,6 +14,12 @@ This is [iceboerg00/larp-amd v2026.12.06-amd-4.5](https://github.com/iceboerg00/
 - **Display options.** Button prompts (Xbox, PlayStation or keyboard keys) and a driving camera that re-centres itself are now launcher options.
 - **Performance.** Pipelines build in the background, with the ones a frame is waiting on built first. Pipelines from earlier runs are compiled before the game starts. Thread pools follow the CPU's cores. Pipeline-cache reliability is better, and CPU reads of memory only the GPU owns are clipped. Each of these can be turned off on the Performance tab.
 
+## Fixes found in testing
+- **Black materials on NVIDIA:** three of the game's material classification compute shaders (`CS_CalcRasterClassificationListCounts` and its two variants) were refused by NVIDIA drivers and never ran. They are now translated for 32-lane waves (ported from larp-dilih). Shaders are translated again once on the first start. A *When a shader is late* value other than *Wait for it* can also show black materials while shaders build, and the launcher now says so.
+- **Streamline frame generation:** Streamline now turns Reflex on while it runs, since DLSS-G generates nothing without it. Streamline is now **off by default**, because the NGX path already does 2× to 4× on RTX 50 (larp-dilih 1.2 made the same choice).
+- **Video memory that never goes down:** this is larp's kept-texture cache, which fills up to the card's budget. New launcher options cap it (*Kept texture levels*) or lower larp's budget (*Video memory larp may use*). A line in the log once a minute now shows where the card's memory goes.
+- **Launcher:** a *Card fixes* tab where hardware fixes for other makers' cards are greyed out. Features such as FSR and XeSS stay available on every card. Every option now has a full explanation. The last two logs are kept (`play-1.log`, `play-2.log`).
+
 ## Notes
 - The first start translates all shaders again (a few minutes; much longer on AMD).
 - Ultrawide needs the Series X profile. Gimzzy's blurred menu sides are not included.

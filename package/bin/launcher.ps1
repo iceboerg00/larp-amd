@@ -123,7 +123,16 @@ function Add-Heading([string]$text) {
 }
 # A choice for options.ini's `key`: items are @(label, value). A value in options.ini that is not among
 # them (shader hashes, a number) is kept as a "Custom" item.
-function Add-Choice([string]$key, [string]$label, [object[]]$items, [string]$fallback, [string]$hint) {
+# The fixes made for one maker's cards: shown to all, changeable for the card here, greyed out for
+# the others until "Change the fixes for other cards too" is ticked (Card fixes tab).
+$otherCard = [System.Collections.Generic.List[object]]::new()
+function Test-ForCard([string]$for) {
+    switch ($for) { 'amd' { $isAmd } 'nvidia' { $isNvidia } 'intel' { $isIntel } default { $true } }
+}
+# A choice for options.ini's `key`: items are @(label, value). A value in options.ini that is not among
+# them (shader hashes, a number) is kept as a "Custom" item. $for: 'amd', 'nvidia' or 'intel' for a fix
+# made for that maker's cards.
+function Add-Choice([string]$key, [string]$label, [object[]]$items, [string]$fallback, [string]$hint, [string]$for = '') {
     $value = Get-Opt $key $fallback
     $list = [System.Collections.Generic.List[object]]::new()
     foreach ($i in $items) { $list.Add($i) }
@@ -139,9 +148,15 @@ function Add-Choice([string]$key, [string]$label, [object[]]$items, [string]$fal
     $c.SelectedIndex = [Math]::Max(0, $at)
     $c.Tag = $list
     $script:page.Controls.Add($c)
+    if ($for -and -not (Test-ForCard $for)) {
+        $c.Enabled = $false
+        $otherCard.Add($c)
+        $who = @{ amd = 'AMD Radeon'; nvidia = 'NVIDIA GeForce'; intel = 'Intel Arc' }[$for]
+        $hint = "[For $who cards, not yours] " + $hint
+    }
     if ($hint) {
-        Add-Label $hint ($script:y + 26) ($script:col + 195) 340 $true 46 | Out-Null
-        $script:y += 74
+        Add-Label $hint ($script:y + 27) ($script:col + 10) 525 $true 46 | Out-Null
+        $script:y += 76
     } else { $script:y += 32 }
     $choices[$key] = $c
     $c
@@ -257,21 +272,21 @@ $script:page = New-Page 'Game'
 Start-Column 0
 Add-Heading 'Start'
 $consoles = @(@('Xbox Series X (best picture, 12 GB+ video memory)', 'x'), @('Xbox Series S (for cards with 8 GB)', 's'))
-$cConsole = Add-Choice '_console' 'Console' $consoles $console 'Ultrawide and 16:10 sizes need the Series X.'
-Add-Choice 'frame_rate' 'Game frame rate' @(@('30 (the game''s own)', '30'), @('40', '40'), @('60', '60')) '60' 'What the game simulates at. Frame generation multiplies what is shown.' | Out-Null
+$cConsole = Add-Choice '_console' 'Console' $consoles $console 'Which Xbox the game thinks it runs on. Series X: full detail and textures (12 GB+ of video memory). Series S: lower detail for 8 GB cards. Ultrawide and 16:10 sizes need the Series X.'
+Add-Choice 'frame_rate' 'Game frame rate' @(@('30 (the game''s own)', '30'), @('40', '40'), @('60', '60')) '60' 'The rate the game itself runs at (its console cap is 30). 60 needs a fast CPU; 40 suits a 120 Hz screen. Frame generation (F10) multiplies what is shown on top of this.' | Out-Null
 $caps = @(@($(if ($autoCap) { "Auto: $autoCap fps (your $refresh Hz monitor, keeps VRR)" } else { 'Auto (from the primary monitor''s refresh)' }), 'auto'), @('Off', 'off'))
 foreach ($n in 60, 72, 90, 116, 120, 138, 141, 144, 157, 165, 224, 240) { $caps += , @("$n fps", "$n") }
-Add-Choice 'frame_cap' 'Frame cap (shown frames)' $caps 'auto' 'Refresh - Refresh x Refresh / 3600, under the monitor''s refresh so G-Sync/FreeSync stays on. Uses Reflex''s limiter when Reflex is on.' | Out-Null
-Add-Choice 'darner_mouse' 'Mouse and keyboard' @(@('Off (gamepad)', 'off'), @('On (keys from the Controls tab)', 'on')) 'off' 'Gimzzy''s: 1:1 mouse camera and aim, mouse in menus and on the map. F2 frees the pointer.' | Out-Null
-Add-Choice 'precompile' 'Precompile before start' $onOff 'on' 'Builds the shaders earlier runs used before the game starts (only after an update or a change).' | Out-Null
+Add-Choice 'frame_cap' 'Frame cap (shown frames)' $caps 'auto' 'The most frames shown a second, generated ones included. Auto keeps it just under the monitor''s refresh (Refresh - Refresh x Refresh / 3600) so G-Sync/FreeSync stays on and no frame tears. Reflex''s own limiter does it while Reflex is on.' | Out-Null
+Add-Choice 'darner_mouse' 'Mouse and keyboard' @(@('Off (gamepad)', 'off'), @('On (keys from the Controls tab)', 'on')) 'off' 'Gimzzy''s mouse and keyboard: the mouse turns the camera and aims 1:1, points and clicks in menus and drags the map. Keys on the Controls tab. F2 frees the pointer. Off: gamepads only.' | Out-Null
+Add-Choice 'precompile' 'Precompile before start' $onOff 'on' 'Before the game starts, builds the shaders earlier runs used (only after an update or a change of option), so they are not built while you play. Off: they are built at the first loading screen instead.' | Out-Null
 
 Start-Column 570
 Add-Heading 'Frame generation and latency'
-Add-Choice 'xess_fg' 'Intel XeSS frame generation' @(@('Off (use F10''s DLSS or FSR)', 'off'), @('XeSS 2x', '2'), @('XeSS 3x', '3'), @('XeSS 4x', '4')) 'off' 'Any card. Takes the place of the one in F10. First start downloads Intel''s files (77 MB).' | Out-Null
-Add-Choice 'streamline' 'NVIDIA Streamline' $onOff 'on' $(if ($isNvidia) { 'DLSS frame generation through Streamline (download it on the Setup tab). Off: through NGX.' } else { 'NVIDIA cards only; ignored on this card.' }) | Out-Null
-Add-Choice 'antilag2' 'AMD Anti-Lag 2' @(@('Choose in the game (F10)', 'menu'), @('On', 'on'), @('Off', 'off')) 'menu' $(if ($isAmd) { 'Lower input lag on AMD cards. Pauses itself while frame generation runs.' } else { 'AMD cards only.' }) | Out-Null
-Add-Choice 'fg_proxy' 'FSR frame generation pacing' @(@('AMD swap chain (no ghosting)', 'on'), @('larp (more frames, some ghosting)', 'off')) 'on' '' | Out-Null
-Add-Choice 'fsr_fg_version' 'FSR frame generation version' @(@('Auto (newest)', 'default'), @('3.1', '3.1'), @('4.0', '4.0')) 'default' 'RX 9000 with a black picture under frame generation: try 3.1.' | Out-Null
+Add-Choice 'xess_fg' 'Intel XeSS frame generation' @(@('Off (use F10''s DLSS or FSR)', 'off'), @('XeSS 2x', '2'), @('XeSS 3x', '3'), @('XeSS 4x', '4')) 'off' 'Intel''s frame generation; runs on any card and is the best choice on Intel Arc. It takes the place of the frame generation chosen in F10. The first start downloads Intel''s files (77 MB).' | Out-Null
+Add-Choice 'streamline' 'NVIDIA Streamline' @(@('Off: DLSS frame generation through NGX (default)', 'off'), @('On: through Streamline', 'on')) 'off' 'How DLSS frame generation runs. Off (default): through NGX, 2x to 4x on RTX 50, the tested path. On: through NVIDIA''s Streamline (download it on the Setup tab); it turns Reflex on while it runs, as it needs it. Try it if NGX frame generation paces badly. Needs an NVIDIA card (ignored on others).' | Out-Null
+Add-Choice 'antilag2' 'AMD Anti-Lag 2' @(@('Choose in the game (F10)', 'menu'), @('On', 'on'), @('Off', 'off')) 'menu' 'AMD''s Reflex: lowers input lag by starting each frame later. Pauses itself while frame generation runs. Menu: the F10 entry decides. Needs an AMD card and driver (ignored on others).' | Out-Null
+Add-Choice 'fg_proxy' 'FSR frame generation pacing' @(@('AMD swap chain (no ghosting)', 'on'), @('larp (more frames, some ghosting)', 'off')) 'on' 'How FSR frame generation''s frames are paced: through AMD''s own swap chain (smooth, no ghosting) or by larp (a few frames more, some ghosting at low frame rates). Any card.' | Out-Null
+Add-Choice 'fsr_fg_version' 'FSR frame generation version' @(@('Auto (newest)', 'default'), @('3.1', '3.1'), @('4.0', '4.0')) 'default' 'Which FSR frame generation runs. Auto takes the newest the card offers. An RX 9000 whose picture goes black with frame generation on: try 3.1.' | Out-Null
 $script:y += 8
 Add-Label 'In the game: F10 opens larp''s menu (upscaler, DLSS/DLAA/Ray Reconstruction quality, frame generation, Reflex). F9 shows frame rate and memory. F7 first person.' $script:y 580 540 $true 48 | Out-Null
 
@@ -285,7 +300,7 @@ $sizes = @(@('The game''s setting (F10)', 'default'), @("This monitor ($monitor)
     @('3840x1080 (32:9 super ultrawide)', '3840x1080'), @('5120x1440 (32:9 super ultrawide)', '5120x1440'), @('7680x2160 (32:9 super ultrawide)', '7680x2160'),
     @('1920x1200 (16:10)', '1920x1200'), @('2560x1600 (16:10)', '2560x1600'), @('2880x1800 (16:10)', '2880x1800'), @('3840x2400 (16:10)', '3840x2400'))
 Add-Choice 'resolution' 'Output resolution' $sizes 'default' 'The ultrawide fix: 21:9 and 32:9 fill the screen (no black bars, wider view); menus and the HUD stay 16:9 in the middle. Series X only.' | Out-Null
-Add-Choice 'borderless' 'Borderless fullscreen' @(@('The game''s setting (F10, Alt+Enter)', 'menu'), @('On', 'on'), @('Off (window)', 'off')) 'menu' '' | Out-Null
+Add-Choice 'borderless' 'Borderless fullscreen' @(@('The game''s setting (F10, Alt+Enter)', 'menu'), @('On', 'on'), @('Off (window)', 'off')) 'menu' 'A window that covers the whole screen: switching away is instant and G-Sync/FreeSync still works. Off: a normal window.' | Out-Null
 Add-Choice 'prompts' 'Button prompts' @(@('Auto (PlayStation when a DualSense/DS4 is in)', 'auto'), @('Xbox', 'xbox'), @('PlayStation', 'playstation'), @('Keyboard keys', 'keys')) 'auto' 'Which buttons the game''s hints show.' | Out-Null
 Start-Column 570
 Add-Heading 'Camera'
@@ -304,47 +319,62 @@ $cConsole.Add_SelectedIndexChanged({ Update-Ultra })
 # ================= Performance =================
 $script:page = New-Page 'Performance'
 Start-Column 0
-Add-Heading 'CPU and shader building (all on is right for most PCs)'
-Add-Choice 'compile_async' 'Build shaders in the background' $onOff 'on' 'New pipelines are built on other threads; a draw waits only when it must.' | Out-Null
-Add-Choice 'cull_first' 'Visible shaders first' $onOff 'on' 'Pipelines the frame is waiting on are built before the rest.' | Out-Null
-Add-Choice 'threads_auto' 'Thread pools by CPU' $onOff 'on' 'Worker counts from the CPU''s fast cores instead of fixed ones.' | Out-Null
-Add-Choice 'compile_threads' 'Shader build threads' @(@('Default (3/4 of the CPU)', 'default'), @('Max (all of the CPU)', 'max'), @('8', '8'), @('4', '4')) 'default' '' | Out-Null
-Add-Choice 'cpu_cores' 'CPU cores' @(@('Fast cores (default)', 'fast'), @('Free (Windows decides)', 'free'), @('The game''s own', 'title')) 'fast' 'Intel CPUs with E-cores and stutter: try Free.' | Out-Null
-Add-Choice 'pipeline_hold' 'Start waits for' @(@('All shaders (default)', 'all'), @('Only those drawn before (faster)', 'drawn')) 'all' 'Faster to the menu; the rest is built while you play.' | Out-Null
-Add-Choice 'pipeline_wait' 'Pipeline wait' @(@('Full (always right)', 'full'), @('8 ms (smoother)', '8'), @('4 ms (smoothest)', '4')) 'full' 'Short stutters while driving: try 8 ms. Something can be missing for a frame.' | Out-Null
+Add-Heading 'Shader building (on suits most PCs)'
+Add-Choice 'compile_async' 'Build shaders in the background' $onOff 'on' 'On: a draw whose shader is not built yet is skipped for the moment it takes to build (no hitch; a new object can be missing for a second). Off: the game waits for it (a short hitch each time). Things the game keeps from frame to frame always wait.' | Out-Null
+Add-Choice 'cull_first' 'Visible shaders first' $onOff 'on' 'The shaders that decide what is visible (trees, objects) are built before any other and always waited for, so nothing flickers in or out.' | Out-Null
+Add-Choice 'threads_auto' 'Thread pools by CPU' $onOff 'on' 'Sizes larp''s worker threads by the CPU''s fast cores and cache instead of fixed counts. Off: the counts of larp-amd 4.5.' | Out-Null
+Add-Choice 'compile_threads' 'Shader build threads' @(@('Default (3/4 of the CPU)', 'default'), @('Max (all of the CPU)', 'max'), @('8', '8'), @('4', '4')) 'default' 'Threads that build shaders at the first start and after updates. Max is fastest but leaves the PC busy meanwhile.' | Out-Null
+Add-Choice 'pipeline_hold' 'First screen waits for' @(@('All shaders (default)', 'all'), @('Only those drawn before (faster)', 'drawn')) 'all' 'All: the start waits until every shader the game made before is built. Drawn: only those drawn in earlier sessions; faster to the menu, the rest is built while you play.' | Out-Null
+Add-Choice 'pipeline_wait' 'When a shader is late' @(@('Wait for it (always right)', 'full'), @('Wait at most 8 ms', '8'), @('Wait at most 4 ms', '4')) 'full' 'Full: a draw waits until its shader is built. A number: after that long the draw is skipped this frame; smoother while driving, but a new material can show black or missing until its shader is built (minutes after an update).' | Out-Null
+Add-Choice 'cpu_cores' 'CPU cores' @(@('Fast cores (default)', 'fast'), @('Free (Windows decides)', 'free'), @('The game''s own', 'title')) 'fast' 'Fast: the game''s threads on the fastest cores (or those with the bigger cache on X3D CPUs). Free: Windows places them; try it on Intel CPUs with E-cores that stutter.' | Out-Null
 Start-Column 570
+Add-Heading 'Video memory'
+Add-Choice 'kept_textures' 'Kept texture levels' @(@('As much as the card allows (default)', 'default'), @('At most 16 GB', '16384'), @('At most 8 GB', '8192'), @('At most 4 GB', '4096'), @('At most 2 GB', '2048')) 'default' 'larp keeps detailed texture levels the game let go, in case it asks again: video memory fills up to just under the card''s budget and stays there. That is a cache, not a leak. Cap it to keep memory for other programs or recording.' | Out-Null
+Add-Choice 'card_budget' 'Video memory larp may use' @(@('What Windows allows (default)', 'default'), @('24 GB', '24576'), @('16 GB', '16384'), @('12 GB', '12288'), @('10 GB', '10240'), @('8 GB', '8192')) 'default' 'The budget larp keeps to, lower than Windows'' own when set: for a card shared with other programs, or to test how a smaller card behaves.' | Out-Null
+Add-Choice 'stream_budget' 'Game''s streaming budget' @(@('The game''s own', 'default'), @('5000 MB', '5000'), @('4000 MB', '4000'), @('3000 MB', '3000'), @('2000 MB', '2000')) 'default' 'The game''s own budget for streamed textures and geometry (6236 MB as a Series X). Lower it only for a card whose memory fills (VRAM row of F9): textures get coarser; too low and they pop.' | Out-Null
 Add-Heading 'Fast paths (turn one off only to test a problem)'
 Add-Choice 'opt_fast_heap_tables' 'Fast heap tables' $onOff 'on' '' | Out-Null
 Add-Choice 'opt_copy_batch' 'Copy batching' $onOff 'on' '' | Out-Null
 Add-Choice 'opt_view_mirror' 'Descriptor view mirror' $onOff 'on' '' | Out-Null
 Add-Choice 'opt_list_reuse' 'Command list reuse' $onOff 'on' '' | Out-Null
 Add-Choice 'opt_release_held' 'Release held memory' $onOff 'on' '' | Out-Null
-Add-Choice 'opt_window_clip' 'Clip GPU-owned windows' $onOff 'on' 'CPU reads of memory only the GPU writes are cut short.' | Out-Null
-Add-Choice 'stream_budget' 'Streaming budget' @(@('The game''s own', 'default'), @('5000 MB', '5000'), @('4000 MB', '4000'), @('3000 MB', '3000'), @('2000 MB', '2000')) 'default' 'For a card whose memory fills (VRAM row of F9). Too low and textures pop.' | Out-Null
+Add-Choice 'opt_window_clip' 'Clip GPU-owned windows' $onOff 'on' 'CPU reads of memory only the GPU writes are cut short instead of copied.' | Out-Null
 
-# ================= AMD and Intel fixes =================
-$script:page = New-Page 'Troubleshooting'
+# ================= Card fixes =================
+$script:page = New-Page 'Card fixes'
 Start-Column 0
-$t = Add-Label 'Change these only to fix a problem, one at a time. "Default" is chosen for your card automatically. Most changes here build all shaders again at the next start.' 12 10 1100 $true
-$script:y = 40
-Add-Heading 'AMD Radeon crash fixes'
-Add-Choice 'heap_first_lane' 'RX 6000 crash fix' @(@('Default (on for RX 6000)', 'default'), @('On', 'on'), @('Off', 'off')) 'default' 'Device removed soon after entering the world on RX 6000. Can tint water green on RX 7000/9000.' | Out-Null
-Add-Choice 'heap_nonuniform' 'RX 6000 cutscene fix' @(@('Default (on for RX 6000)', 'default'), @('On', 'on'), @('Off', 'off'), @('Default + indirect light shader', 'default,3e7c51f5a390d0f0')) 'default' 'First cutscene and damage effects crash on RX 6000.' | Out-Null
-Add-Choice 'no_live_quads' 'World-entry crash fix' @(@('Default (3 shaders on AMD)', 'default'), @('Off', 'off'), @('All (hours of compiling)', 'all')) 'default' 'Crash 0x887A0006 on entering the world.' | Out-Null
-Add-Choice 'amd_leave_out' 'RX 9000 mission crash fix' @(@('Default (RX 9000)', 'default'), @('Off (draw everything)', 'off'), @('On (also RX 7000)', 'on'), @('Default + second shader', 'default,4cc64e0e379e2541')) 'default' 'Gun shop, boat mission and cutscene crashes.' | Out-Null
-Add-Choice 'defer_discards' 'Deferred discards (test)' @(@('Off', 'off'), @('On (over an hour of compiling)', 'on')) 'off' '' | Out-Null
-Add-Choice 'wave_lanes' 'Shader wave width' @(@('Auto', 'default'), @('32 (as NVIDIA)', '32'), @('64', '64')) 'default' 'RX 9000 whose picture stays black: try 32.' | Out-Null
+$who = if ($isNvidia) { 'an NVIDIA card' } elseif ($isAmd) { 'an AMD card' } elseif ($isIntel) { 'an Intel card' } else { 'a card larp does not know' }
+Add-Label "Fixes made for one maker's cards. This PC has $who ($gpu): the others' fixes are greyed out, as they do nothing useful here and some cost hours of shader building. ""Default"" already turns on what your card needs: change one only to fix a problem, one at a time." 8 10 1110 $true 34 | Out-Null
+$otherBox = New-Object System.Windows.Forms.CheckBox
+$otherBox.Text = 'Change the fixes for other cards too'
+$otherBox.Location = New-Object System.Drawing.Point(10, 44); $otherBox.Size = New-Object System.Drawing.Size(300, 22)
+$script:page.Controls.Add($otherBox)
+$script:y = 74
+Add-Heading 'AMD Radeon'
+Add-Choice 'heap_first_lane' 'RX 6000 world crash' @(@('Default (on for RX 6000)', 'default'), @('On', 'on'), @('Off', 'off')) 'default' 'RX 6000 (RDNA 2) crashing with "device removed" soon after entering the world: reads texture indices once a wave. Side effect: green water and lights; on RX 7000/9000 only the side effect. Rebuilds all shaders.' 'amd' | Out-Null
+Add-Choice 'heap_nonuniform' 'RX 6000 cutscene crash' @(@('Default (on for RX 6000)', 'default'), @('On', 'on'), @('Off', 'off'), @('Default + indirect light shader', 'default,3e7c51f5a390d0f0')) 'default' 'RX 6000 crashing at the first cutscene or on damage effects. If it still crashes after some minutes, add the indirect light shader. Rebuilds all shaders.' 'amd' | Out-Null
+Add-Choice 'no_live_quads' 'World-entry crash' @(@('Default (3 known shaders)', 'default'), @('Off', 'off'), @('All such shaders (hours)', 'all')) 'default' 'AMD crash 0x887A0006 on entering the world: the pixel shaders named in crash reports are translated in a safer form. All: every such shader, but the AMD driver then builds for hours at the first start.' 'amd' | Out-Null
+Add-Choice 'amd_leave_out' 'RX 9000 mission crashes' @(@('Default (RX 9000)', 'default'), @('Off (draw everything)', 'off'), @('On (also RX 7000)', 'on'), @('Default + second shader', 'default,4cc64e0e379e2541')) 'default' 'RX 9000 crashing in the gun shop, the boat mission and mission cutscenes: leaves out the one effect shader that crashes the driver (a small effect goes missing).' 'amd' | Out-Null
+Add-Choice 'wave_lanes' 'Shader wave width' @(@('Auto (the card''s widest)', 'default'), @('32 (as NVIDIA)', '32'), @('64', '64')) 'default' 'AMD cards run waves of 32 and 64. An RX 9000 whose picture stays black: try 32. Rebuilds all shaders (20 to 30 minutes).' 'amd' | Out-Null
+Add-Choice 'defer_discards' 'Deferred discards (test)' @(@('Off', 'off'), @('On (an hour of building)', 'on')) 'off' 'Another fix for the world-entry crash (larp-amd pull request 61), only to test; the AMD driver builds for over an hour.' 'amd' | Out-Null
 Start-Column 570
-$script:y = 40
-Add-Heading 'Everyone'
-Add-Choice 'gpu_debug' 'GPU crash data' @(@('Off', 'off'), @('On', 'on')) 'off' 'Device removed: turn on, play until it crashes, then Zip logs for a report.' | Out-Null
-Add-Choice 'fg_hudless' 'Frame generation without HUD' @(@('Off', 'off'), @('On (HUD does not ghost)', 'on')) 'off' '' | Out-Null
-Add-Choice 'leave_out' 'Shaders left out' @(, @('None', 'none')) 'none' 'Hashes from logs\play.log go in options.ini (leave_out = ...).' | Out-Null
-Add-Choice 'mesh_counts' 'Mesh counts' @(@('Default', 'default'), @('Exact', 'exact')) 'default' '' | Out-Null
-Add-Choice 'byte_views' 'Byte views' @(@('Default', 'default'), @('Off', 'off')) 'default' '' | Out-Null
-Add-Choice 'shader_replace' 'Shader replacements' $onOff 'on' '' | Out-Null
-Add-Choice 'audio_reverb' 'Audio reverb' $onOff 'on' '' | Out-Null
-Add-Choice 'audio_gain' 'Audio gain' @(@('Default', 'default'), @('0.5', '0.5'), @('1.5', '1.5'), @('2', '2')) 'default' '' | Out-Null
+$script:y = 74
+Add-Heading 'NVIDIA GeForce'
+Add-Label 'Streamline is on the Game tab; the shader heap and GPU preference on the Setup tab. The rest is set in the game (F10): DLSS, DLAA, Ray Reconstruction and its quality, frame generation, Reflex.' $script:y 580 525 $true 46 | Out-Null
+$script:y += 54
+Add-Heading 'Intel Arc'
+Add-Label 'XeSS frame generation is on the Game tab. Intel CPUs with E-cores that stutter: CPU cores = Free on the Performance tab.' $script:y 580 525 $true 32 | Out-Null
+$script:y += 40
+Add-Heading 'Any card: for crash reports'
+Add-Choice 'gpu_debug' 'GPU crash data' @(@('Off', 'off'), @('On', 'on')) 'off' 'Records how far the card came, so a "device removed" crash names the shader in logs\play.log. Costs speed: on only to send a crash log (Zip logs).' | Out-Null
+Add-Choice 'fg_hudless' 'Frame generation without HUD' @(@('Off', 'off'), @('On (HUD does not ghost)', 'on')) 'off' 'Generated frames are made from the picture without the HUD, so the HUD does not smear. One crash report at a cutscene with it on (RX 9000).' | Out-Null
+Add-Choice 'leave_out' 'Shaders left out' @(, @('None', 'none')) 'none' 'Shader hashes from a crash log to skip, to test a crash: written in options.ini as leave_out = hash,hash.' | Out-Null
+Add-Choice 'mesh_counts' 'Mesh counts' @(@('Default', 'default'), @('Exact', 'exact')) 'default' 'Exact mesh shader output counts, to test geometry spikes. Rebuilds the mesh shaders.' | Out-Null
+Add-Choice 'byte_views' 'Byte views' @(@('Default', 'default'), @('Off', 'off')) 'default' 'Off only to test: buffers read as bytes through typed views.' | Out-Null
+Add-Choice 'shader_replace' 'Shader replacements' $onOff 'on' 'Hand-fixed shaders shipped in bin\shader-replace (water, faces, effects). Off only to test.' | Out-Null
+Add-Choice 'audio_reverb' 'Audio reverb' $onOff 'on' 'The game''s convolution reverb. Off saves some CPU.' | Out-Null
+Add-Choice 'audio_gain' 'Audio gain' @(@('Default', 'default'), @('0.5', '0.5'), @('1.5', '1.5'), @('2', '2')) 'default' 'Louder or quieter than the game''s own mix.' | Out-Null
+$otherBox.Add_CheckedChanged({ foreach ($c in $otherCard) { $c.Enabled = $otherBox.Checked } })
 
 # ================= Controls =================
 $script:page = New-Page 'Controls'

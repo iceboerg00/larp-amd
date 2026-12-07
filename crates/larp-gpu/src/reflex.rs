@@ -149,7 +149,7 @@ static GIVEN_INTERVAL: AtomicU32 = AtomicU32::new(u32::MAX);
 /// (`crate::framecap`): on, with a limit given. Then the presents are not
 /// paced again (`crate::framecap::pace`).
 pub(crate) fn limits() -> bool {
-    ACTIVE.load(Relaxed) && WANTED.load(Relaxed) != Mode::Off as u8 && GIVEN_INTERVAL.load(Relaxed) != 0
+    ACTIVE.load(Relaxed) && wanted_mode() != Mode::Off as u8 && GIVEN_INTERVAL.load(Relaxed) != 0
         && GIVEN_INTERVAL.load(Relaxed) != u32::MAX
 }
 
@@ -158,9 +158,29 @@ pub fn set(mode: Mode) {
     WANTED.store(mode as u8, Relaxed);
 }
 
+/// The mode given: the one asked for, raised to on while DLSS frame
+/// generation runs through Streamline. DLSS-G there needs Reflex on, not
+/// only its markers: with Reflex off it reports "Reflex not seen" (status
+/// bit 2) and shows no generated frame, so with Streamline on and Reflex
+/// off in the menu frame generation did nothing.
+fn wanted_mode() -> u8 {
+    let wanted = WANTED.load(Relaxed);
+    if wanted == Mode::Off as u8
+        && crate::streamline::active()
+        && crate::dlssfg::running() == Some(crate::dlssfg::Generator::Dlss)
+    {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| {
+            tracing::info!("Reflex: on while DLSS frame generation runs through Streamline, which needs it (Reflex off in the menu)");
+        });
+        return Mode::On as u8;
+    }
+    wanted
+}
+
 /// For the settings menu: how the mode stands now.
 pub fn status() -> String {
-    let wanted = WANTED.load(Relaxed);
+    let wanted = wanted_mode();
     if GIVEN.load(Relaxed) != wanted {
         return larp_core::i18n::text("status.reflex_next_frame").to_owned();
     }
@@ -185,7 +205,7 @@ enum Backend {
 /// The calls while the mode is on. A change of what is asked for is given
 /// to the driver first.
 fn api() -> Option<Backend> {
-    let wanted = WANTED.load(Relaxed);
+    let wanted = wanted_mode();
     // (A change of the frame cap's limit too: frame generation's count
     // changes it, `crate::framecap`.)
     let interval = if wanted != Mode::Off as u8 { crate::framecap::frame_interval_us() } else { 0 };

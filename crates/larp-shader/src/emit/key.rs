@@ -32,7 +32,7 @@ pub const EPOCH: u32 = 1;
 /// says which a host takes). Raised for a change to what that path makes.
 pub const REVISIONS: &[(&str, u32)] = &[
     // Programs lowered with the forms for 32-lane waves (`host_uses_wave32`).
-    ("wave32", 1),
+    ("wave32", 2),
     // A host of 64-lane waves retrying with the 32-lane forms what does not
     // translate for 64 (`host_runs_wave64`).
     ("wave64_retry", 1),

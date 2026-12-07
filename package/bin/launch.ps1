@@ -54,7 +54,7 @@ $spec = [ordered]@{
     vehicle_camera  = @('menu', '^(menu|on|auto|off)$', 'menu, on, auto or off')
     frame_cap       = @('auto', '^(auto|off|[1-9][0-9]{1,2}(\.[0-9]+)?)$', 'auto, off or a number of frames a second')
     precompile      = @('on', '^(on|off)$', 'on or off')
-    streamline      = @('on', '^(on|off)$', 'on or off')
+    streamline      = @('off', '^(on|off)$', 'on or off')
     compile_async   = @('on', '^(on|off)$', 'on or off')
     cull_first      = @('on', '^(on|off)$', 'on or off')
     threads_auto    = @('on', '^(on|off)$', 'on or off')
@@ -64,6 +64,8 @@ $spec = [ordered]@{
     opt_list_reuse  = @('on', '^(on|off)$', 'on or off')
     opt_release_held = @('on', '^(on|off)$', 'on or off')
     opt_window_clip = @('on', '^(on|off)$', 'on or off')
+    kept_textures   = @('default', '^(default|[1-9][0-9]{2,5})$', 'default or a number of MB (as 4096)')
+    card_budget     = @('default', '^(default|[1-9][0-9]{3,5})$', 'default or a number of MB (as 16384)')
 }
 # Options earlier packages wrote that no longer do anything: read and passed over.
 $gone = @('opt_null_skip')
@@ -189,10 +191,17 @@ if ($opt['opt_view_mirror'] -eq 'off') { $env:LARP_OPT_VIEW_MIRROR = '0' }
 if ($opt['opt_list_reuse'] -eq 'off') { $env:LARP_OPT_LIST_REUSE = '0' }
 if ($opt['opt_release_held'] -eq 'off') { $env:LARP_OPT_RELEASE_HELD = '0' }
 if ($opt['opt_window_clip'] -eq 'off') { $env:LARP_OPT_WINDOW_CLIP = '0' }
+if ($opt['kept_textures'] -ne 'default') { $env:LARP_KEPT_MIPS_MB = $opt['kept_textures'] }
 
 $logs = Join-Path $here 'logs'
 New-Item -ItemType Directory -Force $env:LARP_CACHE_DIR, $env:LARP_DATA_DIR, $logs | Out-Null
 $log = Join-Path $logs 'play.log'
+# The two runs before this one are kept: play-1.log (the last) and play-2.log.
+if (Test-Path -LiteralPath $log) {
+    $one = Join-Path $logs 'play-1.log'
+    if (Test-Path -LiteralPath $one) { Move-Item -LiteralPath $one (Join-Path $logs 'play-2.log') -Force }
+    Move-Item -LiteralPath $log $one -Force
+}
 
 # logs\system.log: the hardware and Windows of this PC, for bug reports (no user or machine names).
 try {
@@ -230,6 +239,7 @@ if ($opt['precompile'] -eq 'on') {
 $args_ = @('run', "`"$title`"", '--execute')
 if ($SeriesS) { $args_ += @('--console', 'series-s') }
 if ($opt['stream_budget'] -ne 'default') { $args_ += @('--stream-budget', $opt['stream_budget']) }
+if ($opt['card_budget'] -ne 'default') { $args_ += @('--card-budget', $opt['card_budget']) }
 $args_ += '--'
 if (-not $Intro) { $args_ += '-skipToIIS' }
 Write-Host "game: $title, as an Xbox Series $(if ($SeriesS) { 'S' } else { 'X' })"

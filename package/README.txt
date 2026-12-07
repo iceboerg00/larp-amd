@@ -2,16 +2,18 @@ larp-amd 4.5 plus1 for GTA VI (Xbox Series files): iceboerg00's larp-amd 4.5 wit
 mouse and keyboard, the ultrawide fix, NVIDIA Streamline and the performance work listed below.
 
 1. launcher.cmd    the launcher. On its Setup tab choose the game's folder (the one with
-                   game_scarlett_master.exe) once. NVIDIA cards: also download Streamline and set the
-                   shader heap there (one administrator prompt). Then Start (Series X) or (Series S).
+                   game_scarlett_master.exe) once. NVIDIA cards: also set the shader heap there (one
+                   administrator prompt). Then Start (Series X) or (Series S).
                    Tabs:
                      Setup            game folder, Streamline, NVIDIA shader heap, GPU preference, HAGS
                      Game             console, frame rate, frame cap, mouse and keyboard, frame
-                                      generation (XeSS, Streamline), AMD Anti-Lag 2
+                                      generation (XeSS, FSR, Streamline), AMD Anti-Lag 2
                      Display          resolution incl. 21:9 / 32:9 / 16:10 (ultrawide fix), borderless,
                                       button prompts, driving camera
-                     Performance      background shader building, thread pools, fast paths
-                     Troubleshooting  the AMD and Intel crash fixes of larp-amd, GPU crash data, audio
+                     Performance      shader building, CPU cores, video memory (kept textures,
+                                      budget), fast paths
+                     Card fixes       the AMD crash fixes of larp-amd (greyed out on other cards),
+                                      GPU crash data, audio
                      Controls         keys for mouse and keyboard beside the controller layout of
                                       GTA VI's Default or Classic control scheme
    series-x.cmd    starts the game without the window, as an Xbox Series X (what the launcher saved).
@@ -31,6 +33,12 @@ Controls tab. Default scheme: W A S D move, Shift run (sprints on the second pre
 crouch, R melee, F interact / exit vehicle, Q cover, Tab holster (hold: weapon wheel), left mouse shoot,
 right mouse aim, middle mouse or C look behind, E horn, M map, Esc pause, arrows the d-pad (Up phone).
 In a vehicle W and S are throttle and brake, Space the handbrake, H the headlights.
+
+Every option is explained in the launcher, and in README.md of
+https://github.com/cuddlyblanket/larp-frontier
+
+Black materials: Performance > When a shader is late = Wait for it. Video memory that stays full is
+the kept-texture cache (Performance > Kept texture levels caps it).
 
 Ultrawide (Series X only): the picture fills 21:9 and 32:9 screens; menus and HUD stay 16:9 centred.
 
