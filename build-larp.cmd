@@ -28,7 +28,7 @@ for %%f in (options.ini bindings.ini) do if exist "%INSTALL%\%%f" copy /y "%INST
 copy /y "%~dp0target\release\larp.exe" "%INSTALL%\bin\larp.exe" >nul || goto fail
 robocopy "%~dp0target\shader-replace" "%INSTALL%\bin\shader-replace" /MIR /NJH /NJS /NFL /NDL /NP >nul
 if errorlevel 8 goto fail
-robocopy "%~dp0package" "%INSTALL%" /E /NJH /NJS /NFL /NDL /NP /XF PACKAGING.txt RELEASE-NOTES.md >nul
+robocopy "%~dp0package" "%INSTALL%" /E /NJH /NJS /NFL /NDL /NP /XF PACKAGING.txt RELEASE-NOTES.md runtime.sha256 >nul
 if errorlevel 8 goto fail
 for /f %%c in ('git -C "%~dp0." rev-parse --short HEAD 2^>nul') do set COMMIT=%%c
 > "%INSTALL%\BUILD.txt" echo larp.exe built %STAMP% from %~dp0 %COMMIT%

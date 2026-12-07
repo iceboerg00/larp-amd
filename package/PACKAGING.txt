@@ -1,4 +1,7 @@
-The scripts of the release package. To make the package: build larp.exe (build-larp.cmd), then copy this
-folder and add to bin\: larp.exe and shader-replace\ (target\release\larp.exe, target\shader-replace\
-of the same build), dlss\ (nvngx_dlss.dll, nvngx_dlssd.dll, nvngx_dlssg.dll), fsr\ (AMD FidelityFX
-dx12 DLLs), D3D12\ (Agility SDK), SDL3.dll and the MSVC runtime DLLs, as in larp-amd 4.5's package.
+The scripts of the release package. tools\package.ps1 makes the package (the GitHub Actions workflow runs it):
+this folder (without PACKAGING.txt, RELEASE-NOTES.md and runtime.sha256), plus bin\larp.exe and
+bin\shader-replace\ of the same build (target\release\larp.exe, target\shader-replace\), plus the runtime DLLs
+of larp-runtime.zip, each checked against runtime.sha256: bin\D3D12\ (Agility SDK), bin\dlss\ (nvngx_dlss.dll,
+nvngx_dlssd.dll, nvngx_dlssg.dll), bin\fsr\ (AMD FidelityFX dx12 DLLs), SDL3.dll and the MSVC runtime DLLs.
+tools\make-runtime-zip.ps1 makes larp-runtime.zip from an install. Not shipped: bin\streamline, bin\xess
+(downloaded by the launcher), bin\dlssnr (added by the user).

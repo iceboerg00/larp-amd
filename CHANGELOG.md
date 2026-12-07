@@ -3,6 +3,32 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026.12.06-amd-4.5-plus1] – 2026-12-07 (larp-frontier)
+
+larp-amd 4.5 with the larp-frontier changes (github.com/cuddlyblanket/larp-frontier). Shader recompile: yes.
+Sources of every port: `CREDITS.md`.
+
+### Added
+- Launcher (`launcher.cmd`, `package/bin/launcher.ps1`) in place of `configure.cmd`, with an In-game (F10) tab
+  that reads and writes the game's `settings.ini`, visual presets, Card fixes grouped by maker.
+- F10: Ray tracing page, Launcher page (`options.ini`, marked restart needed), *All quality options* and
+  *All ray tracing* presets (Default: the console's values), the settings profiler (there and back, with noise),
+  the video memory limit (`vram_limit`, 50–90% of the card, live).
+- Frame rate 72–300: the layer's frame clock follows the cap past the title's 60/120 Hz interval table.
+- Sync interval 1 by default where the screen has variable refresh.
+- Gimzzy's mouse and keyboard, hold-V stick gestures, ultrawide sizes, frame cap `auto`.
+- DLSS 5 neural rendering through NGX (experimental), DLSS presets, HDR10 in the launcher with larp-dilih
+  1.2.2's HDR fixes, Streamline DLSS frame generation (optional).
+- Background pipeline building, precompile, thread pools by CPU (larp-dilih).
+- `tools/package.ps1`, `tools/make-runtime-zip.ps1`, `package/runtime.sha256` and the GitHub Actions build.
+
+### Fixed
+- NVIDIA black materials (classification programs at 32 lanes, stall guard; larp-dilih).
+- NVIDIA blocky shadow tiles (tiled shadow programs translated whole; gamingwithhomie/larp PR #432 by Bruno
+  Magalhães via larp-dilih 1.2.2); ray-traced sun shadows at Medium at least, soft shadows Low by default.
+- DLSS frame generation over Streamline (AMD's swap chain no longer wrapped over Streamline's; Reflex on).
+- F10 scroll stutter over HDR; settings fixed by the launcher's environment variables are editable in F10.
+
 ## [2026.12.06-amd-4.3-test1] – 2026-12-06 (pre-release)
 
 Test build for AMD Radeon RX 6000 (RDNA 2), on top of 2026.12.05-amd-4.2. Shader recompile: yes.

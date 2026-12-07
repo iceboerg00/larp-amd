@@ -6,8 +6,15 @@
 - **mouse and keyboard** controls (Gimzzy's), with a key editor shown beside the controller layout;
 - an **ultrawide fix** for 21:9, 32:9 and 16:10 screens;
 - **NVIDIA** additions: Streamline frame generation, DLAA, and a separate quality setting for Ray Reconstruction;
-- a **frame cap** that keeps G-Sync and FreeSync working;
-- **shader-building and CPU work** that cuts stutter.
+- a **frame cap** that keeps G-Sync and FreeSync working, frame rates **above 60**, and sync interval 1 by default with variable refresh;
+- **one set of settings in two places**: every F10 setting is on the launcher's *In-game* tab, and every launcher option is on F10's *Launcher* page (marked when it needs a restart);
+- a **Ray tracing** page that keeps the ray-tracing settings together, with one row to set them all;
+- quality presets, **visual presets** you save by name, and an in-game **settings profiler**;
+- a **video memory limit** (50–90% of the card) that applies while you play;
+- **DLSS 5** neural rendering (experimental), DLSS model presets and **HDR10** with larp-dilih's fixes;
+- fixes for **NVIDIA**: black materials, blocky shadows, DLSS frame generation over Streamline;
+- **shader-building and CPU work** that cuts stutter;
+- a **GitHub Actions** build that makes the release package.
 
 > You need your own copy of the game's Xbox Series files. This project does not contain or download the game.
 
@@ -17,6 +24,7 @@
 - [Install](#install)
 - [What this build changes](#what-this-build-changes)
 - [The launcher, tab by tab](#the-launcher-tab-by-tab)
+- [The F10 menu](#the-f10-menu)
 - [Mouse and keyboard](#mouse-and-keyboard)
 - [In the game](#in-the-game)
 - [options.ini reference](#optionsini-reference)
@@ -24,11 +32,13 @@
 - [Building from source](#building-from-source)
 - [Credits and licence](#credits-and-licence)
 
+Also: [`CREDITS.md`](CREDITS.md) (where every fix came from, and the third-party software), [`CHANGELOG.md`](CHANGELOG.md).
+
 ---
 
 ## Install
 
-1. Download `larp-amd-fix-4.5-plus1.zip` from [Releases](../../releases) and unpack it into a new folder. Any folder works; it doesn't need to be inside the game's folder.
+1. Download `larp-frontier-<version>.zip` from [Releases](../../releases) and unpack it into a new folder. Any folder works; it doesn't need to be inside the game's folder.
 2. Open **`launcher.cmd`**.
 3. On the **Setup** tab, choose the game's folder: the one that contains `game_scarlett_master.exe`.
 4. **NVIDIA cards only:** on the same tab, press **Set shader heap**. It needs one administrator prompt and stops "Device Removed" crashes. *Download Streamline* is optional (see the NVIDIA Streamline option).
@@ -40,13 +50,38 @@ After that you can start from the launcher, or straight from `series-x.cmd` / `s
 
 **Requirements:** Windows 10 or 11 (x64) and an NVIDIA, AMD or Intel graphics card with a current driver. DLSS needs NVIDIA; FSR and XeSS run on any card.
 
-**Updating from another larp package:** unpack into a new folder and copy your `data\` folder across (it holds your saves and the game's settings). `cache\` is rebuilt for each build anyway.
+**Updating from another larp package:** unpack into a new folder and copy your `data\` folder across (it holds your saves and the game's settings). Copy `cache\dstorage\` too if you have it: it holds textures already unpacked (see [Loading](#loading-and-the-texture-store)). The rest of `cache\` is rebuilt for each build anyway.
 
 ---
 
 ## What this build changes
 
 The base is larp-amd 4.5. Everything below is added to it.
+
+### One set of settings, in the launcher and in F10
+- **The launcher's *In-game (F10)* tab** shows every setting of the F10 menu, read from the game's own settings file (`data\7952987A\settings.ini`): the upscaler and its modes, Ray Reconstruction, sharpening, frame generation and its multiplier (DLSS or FSR, 2×–4×), Reflex, Anti-Lag 2, the frame rate, and every quality option. Every upscaler and frame generator gets the same choices. Point at a row to see what it does and whether a change in F10 needs a restart.
+- **F10's *Launcher* page** shows the launcher's options (`options.ini`). A change there is saved to `options.ini` and marked *restart the game to apply it*.
+- Options the game's settings file owns (frame rate, borderless, the driving camera, Anti-Lag 2, the video memory limit, a listed output size) are no longer fixed from the launcher with environment variables, so F10 can always change them. Values an older `options.ini` held are moved into the game's settings once.
+- New settings of a newer build are added to an existing `settings.ini` with their comments, so they show up in the launcher too.
+
+### Presets and profiling
+- **All quality options** (F10 and the In-game tab) sets every quality option to Low, Medium, High or Ultra at once; *Default* puts them all back to the game's own (the console's) values.
+- **Visual presets:** *Save as preset...* on the In-game tab saves every row under a name (`bin\presets\visual\<name>.ini`), and choosing a name puts those values back.
+- **Settings profiler** (F10 → Untested → *Profile quality options*): each quality option at each level, Low to Ultra and back, measured for a few seconds each and written to `logs\settings-profile.csv` (frames a second, frame time, GPU load, the change against Low, and the noise between the two passes). Stand still, after the shaders are built. About 25 minutes.
+
+### Ray tracing
+- A **Ray tracing** page in F10 (and section on the In-game tab) keeps together the ray-tracing structure quality (BVH), ray-traced sun, local, distant-light and moving shadows, and the global illumination, reflections, mirrors and shadows they may drive.
+- **All ray tracing** sets every row to one level (switches on above Low); *Default* puts them back to the console's values, a clean start for comparisons.
+- The game reads these settings, but their higher levels were never run on the console (it ships reflections at Low and ray-traced shadows at Low): **Ultra can show corruption**. Raise one at a time.
+
+### Frame rate and sync
+- **Frame rate above 60:** 72, 90, 100, 120, 144, 165, 180, 240 and 300. The game takes its frame interval from a table with only a 60 Hz and a 120 Hz mode; larp's frame clock now follows the chosen rate past it. The frame cap still keeps what is shown under the monitor's refresh.
+- **Sync interval 1 with variable refresh:** where the screen has G-SYNC or FreeSync, a sync interval left at default runs at 1 instead of the console's 2 (which halved the frame rate). A value you choose is kept.
+
+### Shadows
+- **Blocky shadow tiles on NVIDIA:** the game's tiled cascade-shadow programs are translated whole on 32-lane hosts (gamingwithhomie/larp PR #432 by Bruno Magalhães, via larp-dilih 1.2.2). All shaders are translated again once.
+- Ray-traced sun shadows run at Medium at least (Low gives blocky tiles), and soft shadows left at default run at Low (larp-dilih 1.2.2).
+- The shadow passes are waited for, never skipped, while their shaders build.
 
 ### Launcher
 - **One window for everything.** It replaces `configure.cmd`, and every option in `options.ini` appears as a choice with an explanation.
@@ -77,7 +112,7 @@ The base is larp-amd 4.5. Everything below is added to it.
 - **Button prompts:** Xbox, PlayStation or keyboard keys.
 
 ### NVIDIA
-- **Streamline (optional, off by default):** DLSS frame generation can run through NVIDIA's Streamline instead of NGX. Reflex is turned on automatically while it runs, because it needs Reflex. The default NGX path already does 2× to 4× on RTX 50.
+- **Streamline (optional, off by default):** DLSS frame generation can run through NVIDIA's Streamline instead of NGX. Reflex is turned on automatically while it runs, because it needs Reflex. AMD's FSR swap chain is no longer wrapped over Streamline's (that left DLSS frame generation showing nothing), and Streamline is off while Intel XeSS frame generation runs. The default NGX path already does 2× to 4× on RTX 50.
 - **Ray Reconstruction:** it has its own quality and preset settings in F10.
 - **DLAA** is available in F10.
 - **Frame counter:** the F9 counter includes frames generated through Streamline.
@@ -97,6 +132,10 @@ The base is larp-amd 4.5. Everything below is added to it.
   - refused compute shaders are retried;
   - CPU reads of memory that only the GPU owns are cut short instead of copied.
 - **Memory log:** once a minute the log records the card's memory use by pool, including the kept textures.
+- **Video memory limit:** larp's caches and pools held to 90, 85, 80, 75, 70, 65, 60, 55 or 50% of the card's own memory. In F10 (Picture) it applies at once; the launcher has it on the Performance tab.
+
+### Loading and the texture store
+The game streams through the Xbox's DirectStorage, which larp runs on the CPU: it reads each request, inflates it and unpacks Xbox BCPack textures. What it unpacks is kept in `cache\dstorage\` (up to 256 GB, `LARP_DSTORAGE_CACHE_GB`), so a texture met once is a plain read the next time. All of the game's pipelines (about 100,000) are built before you get control, whatever the settings, so a first-time hitch in the world is loading, not shaders.
 
 ---
 
@@ -118,23 +157,33 @@ Every choice is saved to `options.ini` (and `bindings.ini` for keys) when you pr
 | Option | Choices | What it does |
 |---|---|---|
 | Console | Series X / Series S | Which Xbox the game thinks it is on. Series X gives full detail (12 GB+ of video memory); Series S gives lower detail for 8 GB cards. Ultrawide needs the Series X. |
-| Game frame rate | 30 / 40 / 60 | The rate the game itself runs at (the console cap is 30). Frame generation multiplies what is shown on top of this. |
 | Frame cap | Auto / Off / a number | The most frames shown per second, generated ones included. Auto sits just under the monitor's refresh, so VRR stays on. |
 | Mouse and keyboard | Off / On | Gimzzy's mouse and keyboard. Keys are set on the Controls tab. |
 | Precompile before start | On / Off | Builds known shaders before the game starts, so they aren't built while you play. |
 | Intel XeSS frame generation | Off / 2× / 3× / 4× | Intel's frame generation, on any card. It replaces the frame generation chosen in F10. The first start downloads Intel's files (77 MB). |
 | NVIDIA Streamline | Off / On | Off (default): DLSS frame generation through NGX, 2×–4× on RTX 50. On: through NVIDIA's Streamline (download it on the Setup tab first); Reflex is turned on while it runs. NVIDIA cards only; ignored on others. |
-| AMD Anti-Lag 2 | Menu / On / Off | Lowers input lag on AMD cards. It pauses while frame generation runs. AMD cards only; ignored on others. |
 | FSR frame generation pacing | AMD swap chain / larp | How FSR frame generation is paced. AMD's swap chain is smooth with no ghosting; larp gives a few more frames with some ghosting. |
 | FSR frame generation version | Auto / 3.1 / 4.0 | Auto uses the newest version. If an RX 9000 card goes black with frame generation on, try 3.1. |
+
+The game's frame rate, Anti-Lag 2 and everything else of F10 are on the In-game tab.
+
+### In-game (F10)
+The settings of the F10 menu, read from and written to the game's `data\7952987A\settings.ini` (only the rows you change, so a value F10 wrote meanwhile is kept). The game writes the file at its first start; until then the tab says so. Its sections:
+
+- **Picture:** frame rate (30–300), upscaler (DLSS, DLAA/DLSS-RR, FSR, off) with its mode, Ray Reconstruction's mode and preset, sharpening, frame generation (2×, 3×, 4×) and its generator (DLSS or FSR), Reflex, Anti-Lag 2, sync interval, borderless, first person, gamma, motion blur, texture detail and the rest the game's code was read for.
+- **Ray tracing:** *All ray tracing*, then each ray-tracing setting (see [Ray tracing](#ray-tracing)).
+- **Quality** (F10's *Untested* page): *All quality options*, then every quality setting the game reads.
+
+*Visual preset* and *Save as preset...* at the top save and load the whole tab by name.
 
 ### Display
 | Option | Choices | What it does |
 |---|---|---|
-| Output resolution | The game's setting / This monitor / 16:9, 21:9, 32:9, 16:10 sizes | The ultrawide fix: 21:9 and 32:9 fill the screen, and the menus and HUD stay 16:9 in the centre. Non-16:9 sizes need the Series X. |
-| Borderless fullscreen | The game's setting / On / Off | A window covering the whole screen: switching away is instant and VRR still works. |
+| Output resolution from | The game's setting / This monitor | *The game's setting* uses the size below (the same as F10's). *This monitor* uses the monitor's own size at every start. |
+| Output resolution | The game's own / 16:9, 21:9, 32:9, 16:10 sizes | The ultrawide fix: 21:9 and 32:9 fill the screen, and the menus and HUD stay 16:9 in the centre. Non-16:9 sizes need the Series X. Shared with F10. |
+| Borderless fullscreen | The game's setting / On / Off | A window covering the whole screen: switching away is instant and VRR still works. Shared with F10. |
 | Button prompts | Auto / Xbox / PlayStation / Keyboard | Which buttons the game's hints show. Auto shows PlayStation buttons when a DualSense or DualShock 4 is connected. |
-| Driving camera | The game's setting / Auto / Never re-centre / The game's own | Auto leaves the camera where the mouse put it for 1.5 s, then re-centres it. |
+| Driving camera | The game's own / Auto / Never re-centre | Auto leaves the camera where the mouse put it for 1.5 s, then re-centres it. Shared with F10. |
 
 ### Picture
 | Option | Choices | What it does |
@@ -159,7 +208,7 @@ Every choice is saved to `options.ini` (and `bindings.ini` for keys) when you pr
 | When a shader is late | Wait for it | A number (4 or 8 ms) skips the draw after that long. Driving is smoother, but **a new material can show black until its shader is built**. Keep *Wait* if you see that. |
 | CPU cores | Fast cores | *Free* lets Windows place the threads; try it on Intel CPUs with E-cores that stutter. |
 | Kept texture levels | As much as the card allows | larp keeps texture detail the game let go, in case it's needed again, so **video memory fills to just under the card's budget and stays there**. That is a cache, not a leak. Cap it (2–16 GB) to leave room for other programs or recording. |
-| Video memory limit | Off | Holds larp to a share of the card's own memory: 90, 85, 80, 75, 70, 65, 60, 55 or 50%. Its caches and pools stay under it, leaving room for other programs or recording. The game's own streaming is set by its streaming budget. |
+| Video memory limit | Off | Holds larp to a share of the card's own memory: 90, 85, 80, 75, 70, 65, 60, 55 or 50%. Its caches and pools stay under it, leaving room for other programs or recording. The game's own streaming is set by its streaming budget. Shared with F10, where a change applies at once. |
 | Video memory larp may use | What Windows allows | A lower budget for larp to keep to (for a card shared with other programs, or to test a smaller card). |
 | Game's streaming budget | The game's own | The game's own budget for streamed textures (6236 MB on the Series X). Lower it only if the card's memory fills up. |
 | Fast paths | On | Six internal speed-ups. Turn one off only to test a problem. |
@@ -196,6 +245,19 @@ These are fixes made for one maker's cards. The launcher detects your card and g
 This tab edits `bindings.ini` next to a drawing of the controller. Each button shows its **on-foot** action, its **in-vehicle** action and **your keys** in blue. Choose the same control scheme the game uses (*Settings → Controls → Control scheme*) and press **Load the scheme's keys**. You can also set look speed, aim speed, invert Y, 1:1 aim, the mouse in menus, the vehicle keys and the sprint style here.
 
 The bottom buttons are **Open logs folder**, **Zip logs for a report** (your Windows user name is removed from the logs), **Save**, and **Start (Series X)** / **Start (Series S)**.
+
+---
+
+## The F10 menu
+
+F10 opens larp's settings menu over the game. ↑/↓ (d-pad) move, ←/→ or Tab / the shoulder buttons change page, Enter (A) edits a row and ←/→ then choose, Escape (B) goes back. Each row says when a change takes effect: *at once*, *at the game's frame reset*, or *at the next start* (restart needed). Changes are saved straight away.
+
+| Page | What is on it |
+|---|---|
+| **Picture** | Settings whose effect was read in the game's code: frame rate, upscaler and its modes, Ray Reconstruction, sharpening, frame generation and generator, Reflex, Anti-Lag 2, sync interval, borderless, resolution, texture detail, video memory limit, and more. |
+| **Ray tracing** | *All ray tracing*, then the ray-tracing structure, ray-traced shadows, global illumination, reflections, mirrors and shadow quality. Untested: the game reads them, their effect on a PC is not known. |
+| **Untested** (quality) | *All quality options*, *Profile quality options*, then every other quality setting the game reads (untested). |
+| **Launcher** | The launcher's options (`options.ini`): frame cap, Streamline, XeSS, FSR pacing and version, DLSS preset, DLSS 5, HDR, shader building, memory, the AMD fixes, audio. Saved to `options.ini`; **restart the game** to apply. |
 
 ---
 
@@ -242,7 +304,7 @@ Turn it on with *Mouse and keyboard → On* (Game tab). Set the game's control s
 
 | Key | What it does |
 |---|---|
-| **F10** | larp's settings menu: upscaler (DLSS, DLAA, DLSS Ray Reconstruction with its own quality and preset, FSR), sharpening, frame generation (DLSS or FSR, 2×–4×), Reflex, Anti-Lag 2, ray-tracing quality and more. Changes are kept in `data\`. |
+| **F10** | larp's settings menu (see [The F10 menu](#the-f10-menu)). Changes are kept in `data\` and `options.ini`. |
 | **F9** | Performance panel: frame rate and time, presented frames, CPU and GPU, video memory. |
 | **F7** | First-person camera. |
 | **F2** | Frees the mouse pointer (with mouse and keyboard on). |
@@ -256,19 +318,19 @@ Turn it on with *Mouse and keyboard → On* (Game tab). Set the game's control s
 
 | Key | Values | Launcher |
 |---|---|---|
-| `frame_rate` | 30, 40, 60 | Game → Game frame rate |
+| `frame_rate` | menu, 30–300 | In-game tab / F10 (a number here is moved there at the next start) |
 | `frame_cap` | auto, off, number | Game → Frame cap |
 | `darner_mouse` | off, on | Game → Mouse and keyboard |
 | `precompile` | on, off | Game → Precompile |
 | `xess_fg` | off, 2, 3, 4 | Game → Intel XeSS |
 | `streamline` | on, off | Game → NVIDIA Streamline |
-| `antilag2` | menu, on, off | Game → AMD Anti-Lag 2 |
+| `antilag2` | menu, on, off | In-game tab / F10 (on or off here is moved there) |
 | `fg_proxy` | on, off | Game → FSR pacing |
 | `fsr_fg_version` | default, 3.1, 4.0 | Game → FSR version |
-| `resolution` | default, monitor, WxH | Display → Output resolution |
-| `borderless` | menu, on, off | Display → Borderless |
+| `resolution` | default, monitor, WxH | Display → Output resolution from (a listed size is moved to the game's settings) |
+| `borderless` | menu, on, off | Display → Borderless (moved to the game's settings) |
 | `prompts` | auto, xbox, playstation, keys | Display → Button prompts |
-| `vehicle_camera` | menu, auto, off, on | Display → Driving camera |
+| `vehicle_camera` | menu, auto, off, on | Display → Driving camera (moved to the game's settings) |
 | `compile_async`, `cull_first`, `threads_auto` | on, off | Performance |
 | `compile_threads` | default, max, 1–32 | Performance |
 | `pipeline_hold` | all, drawn | Performance |
@@ -276,7 +338,8 @@ Turn it on with *Mouse and keyboard → On* (Game tab). Set the game's control s
 | `cpu_cores` | fast, free, title | Performance |
 | `kept_textures` | default, MB | Performance → Kept texture levels |
 | `card_budget` | default, MB | Performance → Video memory larp may use |
-| `vram_limit` | off, 50–90 | Performance → Video memory limit |
+| `vram_limit` | menu, off, 50–90 | Performance → Video memory limit (moved to the game's settings) |
+| `dlss_preset`, `dlss_nr*`, `hdr*` | see the file | Picture tab |
 | `stream_budget` | default, MB | Performance → Streaming budget |
 | `opt_*` | on, off | Performance → Fast paths |
 | `heap_first_lane`, `heap_nonuniform`, `no_live_quads`, `amd_leave_out`, `wave_lanes`, `defer_discards` | see the file | Card fixes → AMD |
@@ -292,6 +355,9 @@ Turn it on with *Mouse and keyboard → On* (Game tab). Set the game's control s
   - On NVIDIA this build also fixes three shaders that were refused and could leave materials black.
 - **DLSS frame generation shows no extra frames with Streamline on.** Streamline is now off by default (the NGX path does 2×–4×), and with it on, Reflex is turned on automatically. If it still fails, send `logs\play.log`; the previous two runs are kept as `play-1.log` and `play-2.log`.
 - **Video memory "never goes down".** This is the kept-texture cache, sized to the card's budget. Cap it with *Kept texture levels*.
+- **Blocky shadows.** Compare the upscaler on *DLSS-RR* and plain *DLSS*: Ray Reconstruction replaces the game's shadow denoiser. Keep ray-traced sun shadows at Medium or above and soft shadows at Low.
+- **Corruption in reflections with everything on Ultra.** Those levels are above anything the console runs. Set *All ray tracing* to *Default* and raise one row at a time (reflections, mirrors, BVH, global illumination).
+- **Stuck at 30 fps.** Check *Sync interval* (In-game tab or F10): 2 halves the frame rate.
 - **Device Removed on NVIDIA.** Run *Set shader heap* on the Setup tab.
 - **AMD crashes.** See the Card fixes tab, and change one option at a time.
 - **Reporting a problem.** Use *Zip logs for a report* and attach the zip to an issue.
@@ -300,23 +366,42 @@ Turn it on with *Mouse and keyboard → On* (Game tab). Set the game's control s
 
 ## Building from source
 
-You need Windows, the [Rust toolchain](https://rustup.rs) (the version is pinned by `rust-toolchain.toml`) and the Visual Studio C++ build tools.
+### What you need
+- Windows 10 or 11, x64.
+- [Rust](https://rustup.rs): `rustup` installs the version pinned in `rust-toolchain.toml` (with the `x86_64-pc-windows-msvc` target) on the first build.
+- Visual Studio 2022 Build Tools with *Desktop development with C++* (the MSVC linker and the Windows SDK).
+- The DirectX Shader Compiler `dxc.exe` for `shaders/replace`: the newest one in the Windows SDK is found by itself (or set `DXC=path\to\dxc.exe`).
+- Git, for the version name of a package.
 
+### Build locally
 ```
 build-larp.cmd             builds, then deploys a clean package (scripts, fresh options.ini and
-                          bindings.ini, larp.exe, shader-replace) to the install folder set at its top
+                           bindings.ini, larp.exe, shader-replace) to the install folder set at its top
 build-larp.cmd "D:\folder" builds and deploys there;  build-larp.cmd -NoDeploy builds only
 ```
+or by hand: `cargo build --release --locked -p larp` makes `target\release\larp.exe` and `target\shader-replace\`. Use `bin\shader-replace` from the same build as `larp.exe`.
 
-The launcher and scripts are in `package/`; `package/PACKAGING.txt` lists what goes into a release zip. Use `bin\shader-replace` from the same build as `larp.exe` (`target\shader-replace`).
+To make a release zip: `powershell -File tools\package.ps1 -Runtime larp-runtime.zip`. It writes `dist\larp-frontier-<version>.zip`, `dist\larp-frontier-<version>-source.zip` and `dist\SHA256SUMS.txt`.
+
+### Runtime DLLs
+The package needs DLLs that are not built here and not kept in the repository: the DirectX 12 Agility SDK (`bin\D3D12`), NVIDIA DLSS (`bin\dlss`), AMD FidelityFX (`bin\fsr`), SDL3 and the MSVC runtime. Their versions and SHA-256 are pinned in `package/runtime.sha256` (see [`CREDITS.md`](CREDITS.md)). `tools\make-runtime-zip.ps1 -From <an install>` collects them into `larp-runtime.zip`, checking each hash.
+
+### GitHub Actions
+`.github/workflows/build.yml` builds on every push to `main`, on pull requests and by hand (*Actions → build → Run workflow*):
+
+1. installs the pinned Rust toolchain and finds `dxc` in the runner's Windows SDK;
+2. `cargo build --release --locked -p larp`, then the tests (informational);
+3. downloads `larp-runtime.zip` from this repository's release named **`runtime`** and checks every DLL against `package/runtime.sha256`;
+4. runs `tools/package.ps1` and keeps the zips as the run's artifact.
+
+A pushed tag `v*` (for example `v2026.12.06-amd-4.5-plus1`) also makes a GitHub release with the package, the source zip and `SHA256SUMS.txt`, its text from `package/RELEASE-NOTES.md`.
+
+One-time set-up: make a release named `runtime` (tag `runtime`) and attach `larp-runtime.zip`. Without it the build still runs and makes `...-no-runtime.zip`. To move to newer DLLs, update `package/runtime.sha256` and replace the zip on that release.
 
 ---
 
 ## Credits and licence
 
-- **larp**, and **[iceboerg00/larp-amd](https://github.com/iceboerg00/larp-amd)** with its AMD and Intel fixes and its contributors (gamingwithhomie, MrEikka/jaxe for XeSS and the performance panel).
-- **Gimzzy** (larp 2.0.0): mouse and keyboard, the vehicle camera, the ultrawide display mode.
-- **Darner**: the `bindings.ini` format.
-- **larp-dilih**: background shader building, the Ray Reconstruction work, the 32-lane classification shader fix.
+larp-frontier stands on **larp**, the community repository **gamingwithhomie/larp**, and **[iceboerg00/larp-amd](https://github.com/iceboerg00/larp-amd)** 4.5 (its AMD and Intel fixes; gamingwithhomie, MrEikka/jaxe). Ported here: **Gimzzy**'s larp 2.0.0 (mouse and keyboard, the vehicle camera, ultrawide), **Darner** (the bindings format, HDR display handling), **larp-dilih** 1.1–1.2.2 (background shader building, precompile, the NVIDIA classification and stall-guard fixes, Ray Reconstruction work, the shadow floors and HDR fixes), **Bruno Magalhães** (the tiled shadow translation, PR #432), **Mathi5** and **ZerefDragnee1l** (HDR fixes). Every source, commit and the third-party software are listed in [`CREDITS.md`](CREDITS.md).
 
-Licensed under the **GNU GPL v3 or later** (see `LICENSE`). NVIDIA DLSS, Streamline, AMD FidelityFX and Intel XeSS belong to their owners and are under their own licences; Streamline and XeSS are downloaded from their makers rather than shipped here.
+Licensed under the **GNU GPL v3 or later** (see `LICENSE`). NVIDIA DLSS and Streamline, AMD FidelityFX, Intel XeSS, Microsoft's Agility SDK and runtime, and SDL belong to their owners and are under their own licences; Streamline and XeSS are downloaded from their makers rather than shipped. You need your own copy of the game.

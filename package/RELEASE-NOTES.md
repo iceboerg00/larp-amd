@@ -1,36 +1,40 @@
-# larp-amd 4.5 plus1
+# larp-frontier (larp-amd 4.5 plus1)
 
-This is [iceboerg00/larp-amd v2026.12.06-amd-4.5](https://github.com/iceboerg00/larp-amd/releases/tag/v2026.12.06-amd-4.5) with a new launcher, mouse and keyboard, an ultrawide fix and NVIDIA additions. Every AMD and Intel fix of 4.5 is kept.
+This is [iceboerg00/larp-amd v2026.12.06-amd-4.5](https://github.com/iceboerg00/larp-amd/releases/tag/v2026.12.06-amd-4.5) with a new launcher, mouse and keyboard, an ultrawide fix, NVIDIA fixes and one set of settings shared by the launcher and the F10 menu. Every AMD and Intel fix of 4.5 is kept. The README explains every option.
 
-**Download** `larp-amd-fix-4.5-plus1.zip`. Unpack it into a new folder, open `launcher.cmd`, choose the game folder on the Setup tab, then press Start.
+**Download** `larp-frontier-<version>.zip`. Unpack it into a new folder, open `launcher.cmd`, choose the game folder on the Setup tab, then press Start. Coming from another larp package: copy your `data\` folder across (saves and settings), and `cache\dstorage\` if you have it.
 
 ## New
-- **Launcher (`launcher.cmd`).** It replaces the old configure step and shows every option in `options.ini` on six tabs: Setup, Game, Display, Performance, Troubleshooting and Controls. `series-x.cmd` and `series-s.cmd` still start the game with whatever the launcher saved.
-- **Setup tab.** Pick the game folder. On NVIDIA cards you can also download the Streamline SDK from NVIDIA's GitHub (the signature is checked), raise the shader heap to 2 GiB (1 GiB on 8 GB cards) so the game stops crashing with Device Removed, set Windows' high-performance GPU preference and check HAGS.
-- **Mouse and keyboard.** Uses Gimzzy's larp 2.0.0 input: 1:1 mouse look and aim, a mouse pointer in the menus and on the map, and F2 to free the pointer. The keys change when you get in a car or plane. Presets cover GTA VI's **Default** scheme (Shift runs, a second press sprints) and the **Classic** scheme. The Controls tab shows your keys next to a drawing of the controller that labels each button's on-foot and in-vehicle action.
-- **Ultrawide.** 2560x1080, 3440x1440, 3840x1600 and 5120x2160 (21:9), 3840x1080, 5120x1440 and 7680x2160 (32:9), and 16:10 sizes all fill the screen. Menus and the HUD stay 16:9 in the middle. This needs the Xbox Series X profile.
-- **Frame cap.** The default is `auto`: the primary monitor's refresh minus refresh × refresh / 3600 (224 fps at 240 Hz), which keeps G-Sync/FreeSync on. It uses Reflex's own limiter while Reflex is on.
-- **NVIDIA.** Adds DLSS frame generation through Streamline, a separate Ray Reconstruction quality setting and preset, DLAA, and a frame counter that counts Streamline-generated frames.
-- **Display options.** Button prompts (Xbox, PlayStation or keyboard keys) and a driving camera that re-centres itself are now launcher options.
-- **Performance.** Pipelines build in the background, with the ones a frame is waiting on built first. Pipelines from earlier runs are compiled before the game starts. Thread pools follow the CPU's cores. Pipeline-cache reliability is better, and CPU reads of memory only the GPU owns are clipped. Each of these can be turned off on the Performance tab.
+- **Launcher (`launcher.cmd`)** in place of the configure step: Setup, Game, In-game (F10), Display, Picture, Performance, Card fixes and Controls tabs, every option explained. Hardware fixes for other makers' cards are greyed out; features (FSR, XeSS, frame generation) never are.
+- **One set of settings in two places.** The In-game tab shows every F10 setting (upscalers, their modes, frame generation and multipliers for DLSS and FSR, Reflex, frame rate, quality); F10's Launcher page shows the launcher's options and says when a change needs a restart.
+- **Presets:** *All quality options* and *All ray tracing* (Low to Ultra, or Default for the console's values); visual presets saved by name on the In-game tab.
+- **Ray tracing page** in F10 and the launcher, the ray-tracing settings together.
+- **Settings profiler** (F10): every quality option at every level, there and back, into `logs\settings-profile.csv`.
+- **Frame rate above 60** (72 to 300) and **sync interval 1 with G-SYNC/FreeSync**.
+- **Video memory limit** (50–90% of the card), live in F10 and on the Performance tab.
+- **Mouse and keyboard** (Gimzzy's larp 2.0.0): 1:1 look and aim, menu pointer, Default and Classic schemes, keys beside a drawing of the controller; hold V to use the mouse as the sticks (hot-wiring, hijacking).
+- **Ultrawide** 21:9, 32:9 and 16:10 (Series X).
+- **Frame cap** `auto` under the monitor's refresh, keeping VRR on.
+- **NVIDIA:** DLSS frame generation through Streamline (optional), DLAA, Ray Reconstruction quality and preset, DLSS model presets, DLSS 5 neural rendering (experimental; you add the model).
+- **HDR10** as a launcher option, with larp-dilih 1.2.2's HDR fixes.
+- **Performance:** background shader building (visible ones first), precompile before start, thread pools by CPU, a memory line in the log once a minute.
 
-## Fixes found in testing
-- **Black materials on NVIDIA:** three of the game's material classification compute shaders (`CS_CalcRasterClassificationListCounts` and its two variants) were refused by NVIDIA drivers and never ran. They are now translated for 32-lane waves (ported from larp-dilih). Shaders are translated again once on the first start. A *When a shader is late* value other than *Wait for it* can also show black materials while shaders build, and the launcher now says so.
-- **Streamline frame generation:** Streamline now turns Reflex on while it runs, since DLSS-G generates nothing without it. Streamline is now **off by default**, because the NGX path already does 2× to 4× on RTX 50 (larp-dilih 1.2 made the same choice).
-- **Video memory that never goes down:** this is larp's kept-texture cache, which fills up to the card's budget. New launcher options cap it (*Kept texture levels*) or lower larp's budget (*Video memory larp may use*). A line in the log once a minute now shows where the card's memory goes.
-- **Launcher:** a *Card fixes* tab where hardware fixes for other makers' cards are greyed out. Features such as FSR and XeSS stay available on every card. Every option now has a full explanation. The last two logs are kept (`play-1.log`, `play-2.log`).
+## Fixed
+- Black materials on NVIDIA (three classification compute shaders refused at 64 lanes; from larp-dilih).
+- Blocky shadow tiles on NVIDIA (tiled shadow programs translated whole; PR #432 by Bruno Magalhães via larp-dilih 1.2.2); sun shadow floor and soft shadows at Low by default.
+- DLSS frame generation showing nothing with Streamline on (AMD's swap chain was wrapped over Streamline's; Reflex now on while DLSS-G runs).
+- F10 menu stutter while scrolling over HDR.
+- Settings the launcher used to fix with environment variables can be changed in F10 again.
 
 ## Notes
-- The first start translates all shaders again (a few minutes; much longer on AMD).
-- Ultrawide needs the Series X profile. Gimzzy's blurred menu sides are not included.
-- Mouse and keyboard now uses Gimzzy's code, so the old `[` / `]` sensitivity keys and F6 are gone. Set the sensitivity on the Controls tab instead.
-- Streamline and XeSS are not shipped in the zip: their licences don't allow it, so they download on first use.
+- The first start translates all shaders again (a few minutes; longer on AMD).
+- The game's ray-tracing and quality levels above the console's are untested; Ultra reflections can show corruption.
+- Streamline and XeSS are not shipped (their licences), they download on first use.
 
 ## Files
-- `larp-amd-fix-4.5-plus1.zip`: the package you play with.
-- `larp-amd-fix-4.5-plus1-source.zip`: the complete source (GPL-3.0). Build it with `build-larp.cmd`.
-- `larp-amd-4.5-plus1.patch`: the changes against larp-amd 4.5 (commit d4dbf22).
+- `larp-frontier-<version>.zip`: the package you play with.
+- `larp-frontier-<version>-source.zip`: the complete source (GPL-3.0).
 - `SHA256SUMS.txt`
 
 ## Credits
-larp, and [iceboerg00/larp-amd](https://github.com/iceboerg00/larp-amd) with its AMD and Intel fixes and those of its contributors (gamingwithhomie, MrEikka/jaxe). Gimzzy larp 2.0.0 (mouse and keyboard, vehicle camera, ultrawide). Darner (the bindings format). larp-dilih (background pipeline building and Ray Reconstruction work).
+larp, gamingwithhomie/larp, iceboerg00/larp-amd (gamingwithhomie, MrEikka/jaxe), Gimzzy larp 2.0.0, Darner, larp-dilih, Bruno Magalhães, Mathi5, ZerefDragnee1l. See `CREDITS.md`.

@@ -1,0 +1,68 @@
+# Credits
+
+larp-frontier is a fork of a fork. Everything here is GPL-3.0-or-later (see `LICENSE`) unless named
+otherwise below; each port keeps its source in the commit message or in a comment at the code.
+
+## The line this build stands on
+
+| Project | What it is here |
+|---|---|
+| **larp** (stock `1c2a608`) | The original Xbox Series runner: loader, HLE modules, D3D12 translation, shader translator. |
+| [**gamingwithhomie/larp**](https://github.com/gamingwithhomie/larp) | The community repository of larp and its merged pull requests (crash, translator, audio, storage, pipeline-cache, readback and input fixes), each cherry-picked with its author. |
+| [**iceboerg00/larp-amd**](https://github.com/iceboerg00/larp-amd) v2026.12.06-amd-4.5 | The base of this build: the AMD (RX 6000/7000/9000) and Intel fixes, FSR 3.1/4 frame generation through AMD's swap chain, Anti-Lag 2, the shader-cache keys, and its contributors' work (gamingwithhomie; MrEikka / jaxe for Intel XeSS frame generation and the F9 performance panel). Its own changelog is `CHANGELOG.md`, its README `docs/README-larp-amd.md`. |
+
+## Ported into larp-frontier
+
+| Source | What came from it |
+|---|---|
+| **Gimzzy** larp 2.0.0 | Mouse and keyboard (1:1 look and aim, the menu pointer, map drag, F2), the vehicle camera's auto-centre, the ultrawide output sizes. |
+| **Darner** ([tyr0nsur/Darner](https://github.com/tyr0nsur/Darner), GPL-3.0) | The `bindings.ini` format; through larp-dilih 1.2.2 the HDR display pick and `pq_encode` / `pq_word` (after Darner's `host/hdr.rs`, d416116ad; Broadside-RT 0c5888c9d; trustno1-coder 45faf75ff, #129). |
+| **larp-dilih** (DropItLikeItsHot, 1.1, 1.2 and 1.2.2) | Background pipeline building with the visible ones first, `larp precompile`, the culling chain waited for (`DILIH_CULL_FIRST`), thread pools by the CPU's cores, the Ray Reconstruction / DLAA work; the stall guard of the empty-wave loops and the 32-lane translation of the material classification programs (the black materials on NVIDIA); the ray-traced sun shadow floor (Medium) and soft shadows at Low by default; the HDR fixes listed below. |
+| **Bruno Magalhães** (brunofgmag), gamingwithhomie/larp PR #432 (4f98d8ec0, from 077f9da), via larp-dilih 1.2.2 | The tiled cascade shadow programs translated whole on 32-lane hosts (`STRIPPED_GONE`, `LOOPS_OPEN`, the far-jump early-out, `unspill`): blocky shadow tiles on NVIDIA. |
+| **Mathi5**, gamingwithhomie/larp 0271a2a76 (#1146), via larp-dilih 1.2.2 | The HDR10 scene plane as the present's base. |
+| **ZerefDragnee1l**, gamingwithhomie/larp 2e9e9fd87 and PR #452 (3df749625), via larp-dilih 1.2.2 | Premultiplied HUD over PQ, PQ-aware frame generation; the NVIDIA driver version check of the shadow replacement shader. |
+| **ShyVortex/dlss-unlocked**, **NVIDIA RTX Remix** | Reference for DLSS 5 (3D-Guided Neural Rendering) parameters; no code. |
+
+## Written for larp-frontier
+
+The launcher (`package/bin/launcher.ps1`, `setup.ps1`, `gamesettings.ps1`) and `launch.ps1`; the In-game
+tab and visual presets; the F10 menu's Ray tracing and Launcher pages, quality and ray-tracing presets, the
+settings profiler and the live video memory limit; frame rates above 60 (the layer's clock past the title's
+two-mode interval table); sync interval 1 with variable refresh; DLSS 5 neural rendering through NGX; DLSS
+presets; the hold-V stick gestures; Streamline fixes (Reflex while DLSS-G runs, AMD's swap chain not wrapped
+over Streamline's); `build-larp.cmd`, `tools/package.ps1` and the GitHub Actions build.
+
+## Third-party software
+
+Built from source (see `Cargo.lock` for every crate and version):
+
+| Crate | Licence | Use |
+|---|---|---|
+| `windows`, `windows-sys`, `windows-core` | MIT / Apache-2.0 | Win32, D3D12, DXGI bindings |
+| `iced-x86` | MIT | x86-64 decoding for the loader's search of title code |
+| `zlib-rs` | Zlib | DirectStorage zlib streams |
+| `opus-pure` | BSD-3-Clause | The console audio decoder's Opus |
+| `blake3` | CC0 / Apache-2.0 | Cache keys |
+| `object` | MIT / Apache-2.0 | PE reading |
+| `tracing`, `tracing-subscriber`, `clap`, `anyhow`, `thiserror`, `memchr`, `walkdir` | MIT / Apache-2.0 | Logging, command line, errors |
+| Tracy client (`larp-tracy`, optional) | BSD-3-Clause | Profiling builds only |
+
+Shipped in the package as binaries (`larp-runtime.zip`, pinned in `package/runtime.sha256`), each under its
+maker's licence and redistributable with an application:
+
+| Files | From | Version |
+|---|---|---|
+| `bin/D3D12/D3D12Core.dll`, `d3d12SDKLayers.dll` | Microsoft DirectX 12 Agility SDK | 1.620.2 |
+| `bin/dlss/nvngx_dlss.dll`, `nvngx_dlssd.dll`, `nvngx_dlssg.dll` | NVIDIA DLSS (Super Resolution, Ray Reconstruction, Frame Generation) | 310.9.16 |
+| `bin/fsr/amd_fidelityfx_*_dx12.dll` | AMD FidelityFX SDK (loader 2.3, upscaler 4.1.2, frame generation 4.0.2) | build 4555 |
+| `bin/SDL3.dll` | SDL 3 (zlib licence) | 3.4.20 |
+| `bin/msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` | Microsoft Visual C++ runtime | 14.50.35719 |
+
+Downloaded by the launcher from their makers, not shipped (their licences do not allow it here): NVIDIA
+Streamline SDK (signature checked), Intel XeSS SDK 3.0.2 (SHA-256 checked). The DLSS 5 model
+(`nvngx_dlssnr.dll`) is added by the user from their own copy.
+
+Built with: Rust (version pinned in `rust-toolchain.toml`), the MSVC toolchain, and Microsoft's DirectX
+Shader Compiler (`dxc`, from the Windows SDK) for `shaders/replace`.
+
+The game itself is not part of this project: you need your own copy.

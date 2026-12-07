@@ -1,3 +1,6 @@
 /target
 **/*.rs.bk
-
+/dist/
+/runtime/
+/larp-runtime.zip
+/*.zip

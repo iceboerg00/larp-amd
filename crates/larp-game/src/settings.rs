@@ -676,7 +676,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "profile_quality",
         page: Page::Untested,
         label: "Profile quality options",
-        about: "Run: each quality option below is set to Low, Medium, High and Ultra in turn (6 s each, about 15 minutes in all), and the frames a second and the card's busy share at each are written to logs\\settings-profile.csv; the options are set back after. Close this menu and stand still in one place meanwhile. Stop ends it.",
+        about: "Run: each quality option (this page and Ray tracing) is set to Low, Medium, High and Ultra and back (7 s each, about 25 minutes in all), and the frames a second, the card's busy share and the noise between the two passes are written to logs\\settings-profile.csv; the options are set back after. Close this menu and stand still in one place meanwhile. Stop ends it.",
         target: Target::Profile,
         choices: &[c("stop", 0.0), c("run", 1.0)],
         when: When::Now,

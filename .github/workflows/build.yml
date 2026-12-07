@@ -1,0 +1,103 @@
+# Builds larp.exe and its compiled shader replacements on Windows, makes the release package
+# (tools/package.ps1) and keeps it as the run's artifact. A pushed tag v* also publishes a GitHub
+# release with the package, the source zip and SHA256SUMS.txt, its text from package/RELEASE-NOTES.md.
+#
+# The runtime DLLs (Agility SDK, DLSS, FidelityFX, SDL3, MSVC runtime) are not in the repository:
+# the package takes them from larp-runtime.zip on this repository's release named "runtime"
+# (tools/make-runtime-zip.ps1), each checked against package/runtime.sha256. Without that release
+# the build still runs and the package is named ...-no-runtime.zip.
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # tags, for the version name
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: pwsh
+        run: |
+          rustup show active-toolchain
+          if ($LASTEXITCODE -ne 0) { rustup toolchain install }
+          rustc --version
+          cargo --version
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Shader compiler (dxc of the Windows SDK)
+        shell: pwsh
+        run: |
+          $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $dxc = Get-ChildItem -Path $kits -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' -and (Test-Path (Join-Path $_.FullName 'x64\dxc.exe')) } |
+            Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+          if (-not $dxc) { throw 'dxc.exe not found in the Windows SDK' }
+          $path = Join-Path $dxc.FullName 'x64\dxc.exe'
+          "DXC=$path" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          & $path --version
+
+      - name: Build
+        run: cargo build --release --locked -p larp
+
+      - name: Tests
+        # Informational: a failing test does not stop the package.
+        continue-on-error: true
+        run: cargo test --release --locked --workspace --exclude larp-tracy
+
+      - name: Runtime DLLs (release "runtime")
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force runtime | Out-Null
+          gh release download runtime --repo $env:GITHUB_REPOSITORY --pattern larp-runtime.zip --dir runtime --clobber
+          if ($LASTEXITCODE -ne 0) {
+            Write-Output '::warning::No larp-runtime.zip on the release "runtime": the package is made without the runtime DLLs (see tools/make-runtime-zip.ps1).'
+            $global:LASTEXITCODE = 0
+          }
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { (git describe --tags --always).Trim() }
+          ./tools/package.ps1 -Runtime runtime/larp-runtime.zip -Version $version -Out dist
+          Get-Content dist/SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: larp-frontier-${{ github.sha }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Release (tags)
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = @(Get-ChildItem dist -File | ForEach-Object { $_.FullName })
+          gh release view $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:GITHUB_REF_NAME @files --repo $env:GITHUB_REPOSITORY --clobber
+          } else {
+            gh release create $env:GITHUB_REF_NAME @files --repo $env:GITHUB_REPOSITORY --title "larp-frontier $env:GITHUB_REF_NAME" --notes-file package/RELEASE-NOTES.md
+          }
