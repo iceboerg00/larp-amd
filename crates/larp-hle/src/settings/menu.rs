@@ -46,8 +46,8 @@ pub(super) struct Menu {
     open: bool,
     page: usize,
     /// Per page: the option the cursor is on and the first one shown.
-    cursor: [usize; 3],
-    top: [usize; 3],
+    cursor: [usize; 4],
+    top: [usize; 4],
     /// While a value is being chosen: its index in the option's picks
     /// (0 the default).
     edit: Option<usize>,
@@ -61,7 +61,7 @@ pub(super) struct Menu {
     note: Option<String>,
 }
 
-const PAGES: [Page; 3] = [Page::Picture, Page::Untested, Page::Launcher];
+const PAGES: [Page; 4] = [Page::Picture, Page::RayTracing, Page::Untested, Page::Launcher];
 
 /// The options of page `page`, by index into the state's.
 fn on_page(s: &State, page: usize) -> Vec<usize> {
@@ -258,6 +258,33 @@ pub(super) fn change(s: &mut State, o: usize, to: Pick) {
         }
     }
     // Every quality option (Low to Ultra) to the preset's level; one a variable fixes is left.
+    // Every option of the ray-tracing page to the level, its switches on above Low.
+    if def.target == Target::RtPreset
+        && let Some(level) = to
+    {
+        let page: Vec<usize> = (0..s.opts.len())
+            .filter(|&i| s.opts[i].def.page == Page::RayTracing && s.opts[i].def.target.in_block() && s.opts[i].env.is_none())
+            .collect();
+        let mut set = 0;
+        for i in page {
+            let d = s.opts[i].def;
+            let texts: Vec<&str> = d.choices.iter().map(|c| c.text).collect();
+            let pick = if texts.len() == 4 && texts.iter().zip(["low", "medium", "high", "ultra"]).all(|(t, l)| t.eq_ignore_ascii_case(l)) {
+                Some(level)
+            } else if texts.len() == 2 {
+                // A switch: off at Low, on above.
+                d.choices.iter().position(|c| c.text.eq_ignore_ascii_case(if level == 0 { "off" } else { "on" }))
+            } else {
+                // Other steps (0 to 3): the level's place among them.
+                Some(level.min(d.choices.len() - 1))
+            };
+            if pick.is_some() {
+                change(s, i, pick);
+                set += 1;
+            }
+        }
+        println!("settings       menu: ray tracing {}: {set} options set", def.choices[level].text);
+    }
     if def.target == Target::QualityPreset
         && let Some(level) = to
     {
@@ -373,6 +400,7 @@ fn show(s: &State) {
     let mut title = vec![span(1, larp_core::i18n::text("menu.title"), Tone::Heading)];
     let page_names = [
         larp_core::i18n::text("menu.page.picture"),
+        "Ray tracing",
         larp_core::i18n::text("menu.page.untested"),
         "Launcher",
     ];
@@ -396,6 +424,7 @@ fn show(s: &State) {
     let about_page = match PAGES[page] {
         Page::Picture => larp_core::i18n::text("menu.page_about.picture"),
         Page::Untested => larp_core::i18n::text("menu.page_about.untested"),
+        Page::RayTracing => "Ray tracing and what it may drive, together: the title reads these; their effect on a PC is untested. Ray Reconstruction (DLSS-RR) denoises them.",
         Page::Launcher => "The launcher's options (options.ini): a change is written there and needs a restart.",
     };
     rows.push(row(

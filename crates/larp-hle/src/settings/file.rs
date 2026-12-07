@@ -32,6 +32,7 @@ pub(super) fn section(page: Page) -> &'static str {
     match page {
         Page::Picture => "picture",
         Page::Untested => "untested",
+        Page::RayTracing => "ray_tracing",
         Page::Launcher => "launcher",
     }
 }
@@ -64,6 +65,51 @@ impl File {
                 value,
             })
         })
+    }
+
+    /// Moves each option whose line is in another section than its page's
+    /// (one a later build regrouped, as the ray-tracing page) to its own:
+    /// its line and the comment lines above it taken out, then put back by
+    /// [`File::add_missing`] with its value; true if any moved.
+    pub(super) fn regroup(&mut self) -> bool {
+        let mut moved: Vec<(&'static Setting, String)> = Vec::new();
+        let mut current = String::new();
+        let mut i = 0;
+        while i < self.lines.len() {
+            let t = self.lines[i].trim().to_owned();
+            if t.starts_with('[') && t.ends_with(']') {
+                current = t[1..t.len() - 1].to_owned();
+                i += 1;
+                continue;
+            }
+            let found = entry(&self.lines[i]).and_then(|(key, value)| {
+                SETTINGS.iter().find(|s| s.key == key && s.page != Page::Launcher).map(|s| (s, value.to_owned()))
+            });
+            match found {
+                Some((s, value)) if section(s.page) != current => {
+                    // The entry, its comment lines, and one blank line before them.
+                    let mut first = i;
+                    while first > 0 && self.lines[first - 1].trim_start().starts_with(';') && i - first < 2 {
+                        first -= 1;
+                    }
+                    if first > 0 && self.lines[first - 1].trim().is_empty() {
+                        first -= 1;
+                    }
+                    self.lines.drain(first..=i);
+                    moved.push((s, value));
+                    i = first;
+                }
+                _ => i += 1,
+            }
+        }
+        if moved.is_empty() {
+            return false;
+        }
+        self.add_missing();
+        for (s, value) in moved {
+            self.set(s.key, &value, s.page);
+        }
+        true
     }
 
     /// Adds each option of this build the file has no line for (one of
@@ -222,13 +268,17 @@ pub(super) fn default_text() -> String {
 ; reported in the log and ignored.
 ",
     );
-    for page in [Page::Picture, Page::Untested] {
+    for page in [Page::Picture, Page::RayTracing, Page::Untested] {
         out.push('\n');
         match page {
             Page::Picture => out.push_str("; Settings whose effect was read in the title's code.\n"),
             Page::Untested => out.push_str(
                 "; Untested: settings the title reads whose effect on this host is not known. Quality levels:\n\
                  ; low, medium, high, ultra.\n",
+            ),
+            Page::RayTracing => out.push_str(
+                "; Ray tracing: the ray-traced effects and the shadows, reflections and lighting they may drive, together\n\
+                 ; (untested like the section below). Quality levels: low, medium, high, ultra.\n",
             ),
             Page::Launcher => {}
         }

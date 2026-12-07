@@ -28,7 +28,7 @@ pub(super) fn quality_options(s: &State) -> Vec<usize> {
     (0..s.opts.len())
         .filter(|&i| {
             let d = s.opts[i].def;
-            !matches!(d.target, Target::QualityPreset | Target::Profile)
+            !matches!(d.target, Target::QualityPreset | Target::RtPreset | Target::Profile)
                 && d.target.in_block()
                 && d.choices.len() == 4
                 && ["low", "medium", "high", "ultra"].iter().zip(d.choices).all(|(t, c)| c.text.eq_ignore_ascii_case(t))

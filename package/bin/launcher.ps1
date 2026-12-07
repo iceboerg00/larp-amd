@@ -415,9 +415,9 @@ if ($gameRows.Count -eq 0) {
     })
     Add-Label 'Saves every row of this tab under a name; choosing one puts its values back (then Save or Start).' 56 685 440 $true | Out-Null
 
-    $sections = @(@('picture', 0, 'Picture (effect checked in the game''s code)'), @('untested', 570, 'Quality (the game reads them; the effect on a PC is untested)'))
+    $sections = @(@('picture', 0, 'Picture (effect checked in the game''s code)'), @('ray_tracing', 0, 'Ray tracing (and the shadows, reflections and lighting it may drive)'), @('untested', 570, 'Quality (the game reads them; the effect on a PC is untested)'))
     foreach ($sec in $sections) {
-        $script:col = $sec[1]; $script:y = 92
+        if ($sec[0] -eq 'ray_tracing') { $script:col = 0; $script:y += 16 } else { $script:col = $sec[1]; $script:y = 92 }
         Add-Heading $sec[2]
         foreach ($r in $gameRows) {
             if ($r.Section -ne $sec[0] -or $r.Key -in $notHere) { continue }
@@ -429,6 +429,21 @@ if ($gameRows.Count -eq 0) {
             if ($r.When -match 'start') { $tip += "`nIn F10 a change here needs a restart." }
             Add-GameChoice $r.Key $r.Label $items.ToArray() $tip $true | Out-Null
         }
+    }
+    # "All ray tracing": one level on every option of the ray-tracing section, switches on above Low, as F10 does.
+    if ($gameChoices.Contains('rt_preset')) {
+        $gameChoices['rt_preset'].Add_SelectedIndexChanged({
+            $level = Get-GameChoice 'rt_preset'
+            $at = [array]::IndexOf(@('low', 'medium', 'high', 'ultra'), $level)
+            if ($at -lt 0) { return }
+            foreach ($r in $gameRows) {
+                if ($r.Section -ne 'ray_tracing' -or $r.Key -eq 'rt_preset' -or -not $gameChoices.Contains($r.Key)) { continue }
+                $values = @($r.Items | Where-Object { $_ -ne 'default' })
+                if (($values -join ',') -eq 'low,medium,high,ultra') { Set-GameChoice $r.Key $level }
+                elseif (($values -join ',') -eq 'off,on') { Set-GameChoice $r.Key $(if ($at -eq 0) { 'off' } else { 'on' }) }
+                elseif ($values.Count -gt 0) { Set-GameChoice $r.Key $values[[Math]::Min($at, $values.Count - 1)] }
+            }
+        })
     }
     # "All quality options": one level put on every option of Low to Ultra, as F10 does.
     if ($gameChoices.Contains('quality_preset')) {

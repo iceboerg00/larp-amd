@@ -312,7 +312,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "0" | "off" => Some(0.0),
             t => t.parse::<f64>().ok().filter(|v| (50.0..=90.0).contains(v)),
         },
-        Target::QualityPreset | Target::Profile | Target::Launcher { .. } => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
+        Target::QualityPreset | Target::RtPreset | Target::Profile | Target::Launcher { .. } => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         // One of the title's sizes, by its text (`2560x1440`).
         Target::OutputSize { .. } => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         // The levels down, 0 to 2 (0 or 1 for a switch), or one of the
@@ -382,7 +382,7 @@ fn ours(target: Target, value: Option<f64>) {
             larp_core::i18n::set_language(tag);
         }
         Target::VramLimit => larp_gpu::cardmem::ask_percent(value.map_or(0, |v| v as u32)),
-        Target::Field { .. } | Target::OutputSize { .. } | Target::QualityPreset | Target::Profile | Target::Launcher { .. } => {}
+        Target::Field { .. } | Target::OutputSize { .. } | Target::QualityPreset | Target::RtPreset | Target::Profile | Target::Launcher { .. } => {}
     }
 }
 
@@ -425,7 +425,7 @@ fn ours_status(target: Target) -> String {
         Target::Borderless => larp_gpu::borderless_status(),
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
-        Target::Language | Target::FirstPerson | Target::DarnerMouse | Target::VehicleCamera | Target::QualityPreset | Target::Profile | Target::VramLimit | Target::Launcher { .. } | Target::Field { .. } | Target::OutputSize { .. } => {
+        Target::Language | Target::FirstPerson | Target::DarnerMouse | Target::VehicleCamera | Target::QualityPreset | Target::RtPreset | Target::Profile | Target::VramLimit | Target::Launcher { .. } | Target::Field { .. } | Target::OutputSize { .. } => {
             String::new()
         }
     }
@@ -489,7 +489,7 @@ pub fn load(path: PathBuf) {
     let mut file = file::File::parse(&text);
     // Options this build has that the file was written without (it is kept, not written anew):
     // added at default with their comments, so the launcher shows them too.
-    if !text.is_empty() && file.add_missing() {
+    if !text.is_empty() && (file.regroup() | file.add_missing()) {
         match save(&path, &file.text()) {
             Ok(()) => println!("settings       {}: options of this build added at default", path.display()),
             Err(e) => tracing::warn!("settings: {} not written ({e})", path.display()),
@@ -768,6 +768,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::DarnerMouse
             | Target::VehicleCamera
             | Target::QualityPreset
+            | Target::RtPreset
             | Target::Profile
             | Target::VramLimit
             | Target::Launcher { .. }
@@ -815,6 +816,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::DarnerMouse
             | Target::VehicleCamera
             | Target::QualityPreset
+            | Target::RtPreset
             | Target::Profile
             | Target::VramLimit
             | Target::Launcher { .. }
