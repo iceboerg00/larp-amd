@@ -1919,6 +1919,15 @@ impl HostHeap {
                 }
             }
             let later = !for_draw && (view.is_buffer() || waiting.is_some());
+            // A buffer view written and left for the draw: its host copy made
+            // ahead by a worker (`crate::bufahead`).
+            if later
+                && view.is_buffer()
+                && crate::bufahead::on()
+                && let Some((address, len)) = ahead_range(&view)
+            {
+                crate::bufahead::written(address, len);
+            }
             self.made[index as usize].store(if later { 0 } else { key }, std::sync::atomic::Ordering::Relaxed);
             #[cfg(feature = "diagnostics")]
             let _making = for_draw.then(|| {
@@ -2261,6 +2270,21 @@ pub(crate) fn buffer_range(view: &View) -> Option<(u64, u64)> {
 /// (address, bytes): the whole buffer the view is of, which is what
 /// [`make`] finds the host copy by. [`buffer_range`] is the part of it the
 /// view reads.
+/// The title range a buffer view's host copy is found by (`crate::bufahead`):
+/// the whole buffer, as [`make`] asks for it; none for a buffer resource with a
+/// host resource of its own (no copy is made for it).
+fn ahead_range(view: &View) -> Option<(u64, u64)> {
+    match view {
+        &View::Constant(address, size) => Some((address, u64::from(size))),
+        View::Shader(r, Some(_)) | View::Unordered(r, _, Some(_))
+            if crate::resource::host_made(*r as crate::object::This).is_some() =>
+        {
+            None
+        }
+        _ => buffer_extent(view),
+    }
+}
+
 pub(crate) fn buffer_extent(view: &View) -> Option<(u64, u64)> {
     match view {
         View::Shader(r, Some(_)) | View::Unordered(r, _, Some(_)) => {
@@ -2653,6 +2677,7 @@ fn buffer_srv(
         null_buffer(buffer_null::NO_COPY);
         return None;
     };
+    crate::bufahead::drawn(&shadow);
     let (on_grid, shift) = buffer_srv_on(&shadow, address, len, desc, at)?;
     Some((Some(on_grid.unwrap_or_else(|| shadow.buffer.clone())), shift))
 }
@@ -2864,6 +2889,7 @@ fn buffer_uav(
         null_buffer(w::NO_COPY);
         return None;
     };
+    crate::bufahead::drawn(&shadow);
     let flags = shadow.host_shape().1;
     if flags.0 & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS.0 == 0 {
         once!("unordered buffer view: shaders cannot write its host copy, left null");
@@ -3219,6 +3245,7 @@ pub(super) fn make(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE) -> Option<(Kept
     match view {
         &View::Constant(address, size) => {
             let shadow = crate::shadow::find(address, u64::from(size))?;
+            crate::bufahead::drawn(&shadow);
             let gpu = shadow.gpu(address);
             if gpu % 256 != 0 {
                 once!(

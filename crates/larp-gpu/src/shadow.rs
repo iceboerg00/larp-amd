@@ -3979,6 +3979,17 @@ pub(crate) fn extent(address: u64) -> Option<(u64, u64)> {
         .map(|(k, e)| (k.0, e.end - k.0))
 }
 
+thread_local! {
+    /// Copies this thread made and stored in the table ([`lookup`]).
+    static STORED_HERE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many copies the calling thread has made and stored: unchanged across
+/// a [`find`] that found its copy made (`crate::bufahead`).
+pub(crate) fn stored_here() -> u64 {
+    STORED_HERE.get()
+}
+
 /// The copy of the innermost title buffer holding `[address, address +
 /// len)`, made on first use. A `len` of 0 or 1 is an ask without a length
 /// (a root view: the caller reads on to the copy's end).
@@ -4558,6 +4569,7 @@ fn lookup(address: u64, len: u64, end: u64) -> Option<Arc<Shadow>> {
                 crate::descriptor::stage::changed(key.0, entry.end);
             }
             entry.shadow = Some(copy.clone());
+            STORED_HERE.set(STORED_HERE.get() + 1);
             drop(map);
             match sends {
                 Some((sends, piece)) => owned_upload_held(sends, piece, &copy, Upload::First),
