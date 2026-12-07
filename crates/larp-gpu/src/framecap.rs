@@ -79,7 +79,7 @@ pub(crate) fn cap_fps() -> f64 {
 }
 
 /// The pictures the screen shows for each of the title's frames now.
-fn shown_each() -> u32 {
+pub(crate) fn shown_each() -> u32 {
     if crate::dlssfg::running().is_some() { crate::dlssfg::generated_each() + 1 } else { 1 }
 }
 
@@ -91,6 +91,15 @@ pub(crate) fn frame_interval_us() -> u32 {
         return 0;
     }
     (1_000_000.0 * f64::from(shown_each()) / cap).round() as u32
+}
+
+/// The cap as the least time between two pictures shown (microseconds; 0 none).
+pub(crate) fn shown_interval_us() -> u32 {
+    let cap = cap_fps();
+    if cap <= 0.0 {
+        return 0;
+    }
+    (1_000_000.0 / cap).round() as u32
 }
 
 /// The least time between two presents (microseconds): with Streamline's

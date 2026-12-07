@@ -252,7 +252,15 @@ fn give(wanted: u8) {
     if crate::streamline::active() {
         // Through Streamline, whose markers DLSS-G needs whatever the mode:
         // they are given with the mode off too.
-        let given = crate::streamline::reflex_mode(u32::from(wanted), interval);
+        // Streamline's limit counts the pictures it presents, generated ones included, while its
+        // DLSS-G generates: it is given the cap itself, not the title's share of it, which it
+        // divided again (a 240 cap at 3x held the title to 26.7 frames a second, not 80).
+        let sl_interval = if interval != 0 && crate::framecap::shown_each() > 1 {
+            crate::framecap::shown_interval_us()
+        } else {
+            interval
+        };
+        let given = crate::streamline::reflex_mode(u32::from(wanted), sl_interval);
         if given {
             tracing::info!(
                 mode = ?[Mode::Off, Mode::On, Mode::Boost][usize::from(wanted.min(2))],
