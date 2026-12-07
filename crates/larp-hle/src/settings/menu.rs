@@ -222,7 +222,7 @@ pub(super) fn change(s: &mut State, o: usize, to: Pick) {
             }
         }
     } else {
-        let text = to.map_or("default", |i| def.choices[i].text);
+        let text = if def.target == Target::Profile { "default" } else { to.map_or("default", |i| def.choices[i].text) };
         s.file.set(def.key, text, def.page);
         match save(&s.path, &s.file.text()) {
             Ok(()) => format!("written to {}", s.path.display()),

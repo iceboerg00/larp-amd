@@ -11,7 +11,7 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::object::{HRESULT, S_FALSE, S_OK, This};
@@ -57,6 +57,12 @@ fn clock() -> std::sync::MutexGuard<'static, Option<Clock>> {
 /// Device method: a frame every `length` microseconds. The period is how
 /// many intervals a frame may take to reach the display (pipeline depth),
 /// not part of the rate.
+///
+/// The title takes `length` from a table of its two display modes (60 Hz:
+/// 16667, 33333, 50000, 66667 us; 120 Hz: 8333 up), the shortest being the
+/// mode's refresh: on its 60 Hz mode no frame-rate cap above 60 reaches the
+/// clock. A cap above 60 asked through the settings ([`ask_frame_rate`])
+/// shortens the interval to it here.
 pub(crate) extern "system" fn set_interval(
     _: This,
     _output: This,
@@ -64,12 +70,44 @@ pub(crate) extern "system" fn set_interval(
     _period: u32,
     _flags: u32,
 ) -> HRESULT {
-    let interval = match length {
+    TITLE_US.store(length, Ordering::Relaxed);
+    restart_clock("asked by the title");
+    S_OK
+}
+
+/// The interval the title last asked for, in microseconds (0: a sixtieth).
+static TITLE_US: AtomicU32 = AtomicU32::new(0);
+/// The settings' frame-rate cap, frames a second (0: none given).
+static ASKED_FPS: AtomicU32 = AtomicU32::new(0);
+
+/// The settings' frame-rate cap (`frame_rate`, F10 or the launcher), given
+/// as the title's settings block is written: a cap above 60 shortens the
+/// title's interval to it (the title's own table stops at its display
+/// mode's refresh); one of 60 or less leaves the title's interval as it is.
+pub fn ask_frame_rate(fps: u32) {
+    if ASKED_FPS.swap(fps, Ordering::Relaxed) != fps && clock().is_some() {
+        restart_clock("frame-rate cap changed");
+    }
+}
+
+/// The interval the clock runs at: the title's, or shorter for a cap above 60.
+fn wanted_interval() -> Duration {
+    let title = match TITLE_US.load(Ordering::Relaxed) {
         0 => SIXTIETH,
         us => Duration::from_micros(u64::from(us)),
     };
-    tracing::info!(?interval, "frame interval: asked by the title");
-    // A new interval starts from now, after the last tick handed out.
+    match ASKED_FPS.load(Ordering::Relaxed) {
+        fps if fps > 60 => title.min(Duration::from_micros(1_000_000 / u64::from(fps))),
+        _ => title,
+    }
+}
+
+/// A new interval, from now, after the last tick handed out.
+fn restart_clock(why: &str) {
+    let interval = wanted_interval();
+    let fps = 1.0 / interval.as_secs_f64();
+    let title = TITLE_US.load(Ordering::Relaxed);
+    tracing::info!(?interval, fps = format_args!("{fps:.1}"), title_us = title, "frame interval: {why}");
     let first = LAST
         .iter()
         .map(|t| t.load(Ordering::Relaxed))
@@ -80,7 +118,6 @@ pub(crate) extern "system" fn set_interval(
         interval,
         first,
     });
-    S_OK
 }
 
 /// The clock's interval now (a sixtieth before the title set one).

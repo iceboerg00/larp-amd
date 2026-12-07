@@ -15,7 +15,7 @@ use super::{State, state};
 
 /// How long a level is left to settle (its resources made, the frame
 /// steady), then measured.
-const SETTLE: Duration = Duration::from_secs(2);
+const SETTLE: Duration = Duration::from_secs(3);
 const MEASURE: Duration = Duration::from_secs(4);
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
@@ -95,31 +95,45 @@ fn run() -> std::io::Result<()> {
     std::fs::create_dir_all("logs")?;
     let path = std::path::Path::new("logs").join("settings-profile.csv");
     let mut out = std::fs::File::create(&path)?;
-    writeln!(out, "option,label,level,title_fps,shown_fps,title_ms,gpu_busy_percent,change_vs_low_percent")?;
+    writeln!(out, "option,label,level,title_fps,shown_fps,title_ms,gpu_busy_percent,change_vs_low_percent,spread_percent")?;
+    // Each option's levels are measured twice, Low to Ultra and back (Ultra to Low), and the two
+    // averaged: a scene that slowly gets heavier or lighter (streaming, shaders being built, the
+    // time of day) then weighs on every level alike. spread_percent: how far the two passes of a
+    // level differ, the noise of that row; a change smaller than it says nothing.
     tracing::info!(
         options = options.len(),
-        minutes = format_args!("{:.0}", options.len() as f64 * 4.0 * (SETTLE + MEASURE).as_secs_f64() / 60.0),
+        minutes = format_args!("{:.0}", options.len() as f64 * 8.0 * (SETTLE + MEASURE).as_secs_f64() / 60.0),
         file = %path.display(),
-        "settings profile: started (each quality option at each level; stand still)"
+        "settings profile: started (each quality option at each level, there and back; stand still, after the shaders are built)"
     );
     let levels = ["low", "medium", "high", "ultra"];
+    let order = [0usize, 1, 2, 3, 3, 2, 1, 0];
     'options: for (n, &(o, key, label)) in options.iter().enumerate() {
-        let mut low_ms = f64::NAN;
-        for (level, name) in levels.iter().enumerate() {
+        // Per level: the title's and shown frames a second and busy share, both passes.
+        let mut runs: [Vec<(f64, f64, f64)>; 4] = Default::default();
+        for &level in &order {
             if STOP.load(Ordering::Acquire) {
                 break 'options;
             }
             set(o, Some(level));
             std::thread::sleep(SETTLE);
-            let (title, shown, busy) = measure();
-            let ms = if title > 0.0 { 1000.0 / title } else { f64::NAN };
-            if level == 0 {
-                low_ms = ms;
-            }
-            let change = (ms / low_ms - 1.0) * 100.0;
-            writeln!(out, "{key},\"{label}\",{name},{title:.1},{shown:.1},{ms:.2},{busy:.0},{change:+.1}")?;
-            out.flush()?;
+            runs[level].push(measure());
         }
+        let ms_of = |fps: f64| if fps > 0.0 { 1000.0 / fps } else { f64::NAN };
+        let mean = |v: &[(f64, f64, f64)], f: fn(&(f64, f64, f64)) -> f64| v.iter().map(f).sum::<f64>() / v.len().max(1) as f64;
+        let low_ms = ms_of(mean(&runs[0], |r| r.0));
+        for (level, name) in levels.iter().enumerate() {
+            let r = &runs[level];
+            let (title, shown, busy) = (mean(r, |r| r.0), mean(r, |r| r.1), mean(r, |r| r.2));
+            let ms = ms_of(title);
+            let change = (ms / low_ms - 1.0) * 100.0;
+            let spread = match r.as_slice() {
+                [a, b] => (ms_of(a.0) - ms_of(b.0)).abs() / ms * 100.0,
+                _ => f64::NAN,
+            };
+            writeln!(out, "{key},\"{label}\",{name},{title:.1},{shown:.1},{ms:.2},{busy:.0},{change:+.1},{spread:.1}")?;
+        }
+        out.flush()?;
         // Back to what it was.
         set(o, before[n]);
         tracing::info!(option = key, done = n + 1, of = options.len(), "settings profile: option measured");

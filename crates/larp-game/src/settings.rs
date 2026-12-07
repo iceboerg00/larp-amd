@@ -341,12 +341,26 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_rate",
         page: Page::Picture,
         label: "Frame-rate cap",
-        about: "Frames a second the title aims for: the frame interval it asks for and the least step of its game clock.",
+        about: "Frames a second the title aims for: the frame interval it asks for and the least step of its game clock. The console's are 30, 40 and 60; above 60 the title is asked for a shorter interval (the log's \"frame interval: asked by the title\" shows what it took), and the layer's frame cap still holds the shown frames under the refresh.",
         // video.frameRateLimit: frame_settings_apply_display_q makes the
         // target interval and the game timer's least step from it at
-        // every apply.
+        // every apply. The layer's clock (larp_gpu::frame) ticks at that
+        // interval and has no ceiling of its own.
         target: field(0x660, Kind::U32),
-        choices: &[c("30", 30.0), c("40", 40.0), c("60", 60.0)],
+        choices: &[
+            c("30", 30.0),
+            c("40", 40.0),
+            c("60", 60.0),
+            c("72", 72.0),
+            c("90", 90.0),
+            c("100", 100.0),
+            c("120", 120.0),
+            c("144", 144.0),
+            c("165", 165.0),
+            c("180", 180.0),
+            c("240", 240.0),
+            c("300", 300.0),
+        ],
         when: When::Now,
         env: Some("LARP_FRAME_RATE"),
     },

@@ -22,7 +22,7 @@ if (-not (Test-Path $title)) { throw "no game at ${title}: choose the game folde
 $hex = '[0-9a-f]{16}'
 $spec = [ordered]@{
     # 4.5's
-    frame_rate      = @('menu', '^(menu|30|40|60)$', 'menu, 30, 40 or 60')
+    frame_rate      = @('menu', '^(menu|30|40|60|72|90|100|120|144|165|180|240|300)$', 'menu, 30, 40, 60, 72, 90, 100, 120, 144, 165, 180, 240 or 300')
     stream_budget   = @('default', '^(default|[1-9][0-9]{0,6})$', 'default or a number of MB (as 2000)')
     wave_lanes      = @('default', '^(default|32|64)$', 'default, 32 or 64')
     darner_mouse    = @('off', '^(off|on)$', 'off or on')

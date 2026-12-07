@@ -547,6 +547,10 @@ pub fn load(path: PathBuf) {
         }
     }
     for o in &mut opts {
+        // A profile is begun from the menu each time, never by the file.
+        if o.def.target == Target::Profile {
+            o.wanted = None;
+        }
         o.running = o.wanted;
         if o.def.target != Target::Language || o.written().is_some() {
             ours(o.def.target, o.written());
@@ -847,6 +851,9 @@ pub unsafe fn applying(block: *mut u8) {
                 }
                 // SAFETY: as above, and writable (the caller).
                 unsafe { put(block, o.def.target, v) };
+                if o.def.key == "frame_rate" {
+                    larp_gpu::frame::ask_frame_rate(v as u32);
+                }
                 if first {
                     ours.push(format!(
                         "{} {} (the title's {})",
@@ -954,6 +961,9 @@ pub unsafe fn asking(manager: usize) {
         {
             // SAFETY: our copy, BLOCK_SIZE bytes.
             unsafe { put(block, o.def.target, v) };
+            if o.def.key == "frame_rate" {
+                larp_gpu::frame::ask_frame_rate(v as u32);
+            }
             given.push(format!("{}={}", o.def.key, o.number(v)));
         }
     }
