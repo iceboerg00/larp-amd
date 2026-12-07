@@ -100,6 +100,12 @@ jobs:
           gh release view $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $env:GITHUB_REF_NAME @files --repo $env:GITHUB_REPOSITORY --clobber
+            # Files of an earlier run of this tag that this run did not make (a ...-no-runtime.zip) go.
+            $made = @(Get-ChildItem dist -File | ForEach-Object { $_.Name })
+            $assets = @(gh release view $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --json assets -q '.assets[].name')
+            foreach ($a in $assets) {
+              if ($a -and $a -notin $made) { gh release delete-asset $env:GITHUB_REF_NAME $a --repo $env:GITHUB_REPOSITORY -y }
+            }
           } else {
             gh release create $env:GITHUB_REF_NAME @files --repo $env:GITHUB_REPOSITORY --title "larp-frontier $env:GITHUB_REF_NAME" --notes-file package/RELEASE-NOTES.md
           }
