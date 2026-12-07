@@ -50,7 +50,7 @@ const HUD_PAUSE_MENU: u32 = 0x01c4_6ad2;
 const HUD_SHOP_MENU: u32 = 0x4ce0_2008;
 
 /// Radians per mouse count at a zoom scale of 1 (Darner's default).
-const DEFAULT_SENS: f32 = 0.0015;
+pub const DEFAULT_SENS: f32 = 0.0015;
 /// Counts older than this when the look runs again are dropped: the
 /// cameras did not run (a map, a cut-scene), and the camera must not jump.
 const STALE_US: u64 = 100_000;

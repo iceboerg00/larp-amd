@@ -252,11 +252,15 @@ fn key(name: &str) -> Option<u8> {
     })
 }
 
+/// The stick's look speed at `Sensitivity = 1.000`.
+const DEFAULT_STICK_SPEED: f32 = 0.045;
+
 fn parse(file: &str) -> Result<Bindings, String> {
+    let mut look_scale = 1.0f32;
     let mut b = Bindings {
         buttons: Vec::new(),
         axes: Default::default(),
-        sensitivity: 0.045,
+        sensitivity: DEFAULT_STICK_SPEED,
         sprint: Vec::new(),
         sprint_mode: SprintMode::default(),
         stick_mouse: Vec::new(),
@@ -276,8 +280,11 @@ fn parse(file: &str) -> Result<Bindings, String> {
         let (out, input) = line.split_once('=').ok_or_else(err)?;
         let out = out.trim();
         if out.eq_ignore_ascii_case("Sensitivity") {
-            b.sensitivity =
-                input.trim().parse::<f32>().ok().filter(|s| s.is_finite() && *s > 0.0).ok_or_else(err)?;
+            // A multiplier of the default look speed, 1.000 the default. A value under 0.2 is
+            // one of the files written before (the stick's speed itself, 0.045 its default).
+            let v = input.trim().parse::<f32>().ok().filter(|s| s.is_finite() && *s > 0.0).ok_or_else(err)?;
+            look_scale = if v < 0.2 { v / DEFAULT_STICK_SPEED } else { v };
+            b.sensitivity = DEFAULT_STICK_SPEED * look_scale;
             continue;
         }
         if out.eq_ignore_ascii_case("AimSensitivity") {
@@ -323,6 +330,10 @@ fn parse(file: &str) -> Result<Bindings, String> {
             let index = AXES.iter().position(|s| s.eq_ignore_ascii_case(out)).ok_or_else(err)?;
             b.axes[index].extend(keys);
         }
+    }
+    // The 1:1 look scales by it too, unless AimSensitivity names its own radians per count.
+    if b.aim.sensitivity.is_none() && (look_scale - 1.0).abs() > f32::EPSILON {
+        b.aim.sensitivity = Some(crate::mouselook::DEFAULT_SENS * look_scale);
     }
     Ok(b)
 }

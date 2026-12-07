@@ -683,7 +683,8 @@ $keysPage.Controls.Add($grid)
 $sy = 468
 Add-Label 'Mouse look speed' ($sy + 3) 10 110 | Out-Null
 $nSens = New-Object System.Windows.Forms.NumericUpDown
-$nSens.DecimalPlaces = 3; $nSens.Increment = 0.005; $nSens.Minimum = 0.005; $nSens.Maximum = 0.5
+$nSens.DecimalPlaces = 3; $nSens.Increment = 0.05; $nSens.Minimum = 0.1; $nSens.Maximum = 10
+# 1.000: the default speed; 2.000 twice as fast.
 $nSens.Location = New-Object System.Drawing.Point(120, $sy); $nSens.Size = New-Object System.Drawing.Size(70, 24)
 $keysPage.Controls.Add($nSens)
 Add-Label 'Aim speed' ($sy + 3) 205 65 | Out-Null
@@ -740,8 +741,10 @@ function Set-BindingsView($b) {
     for ($i = 0; $i -lt $rows.Count; $i++) {
         $grid.Rows[$i].Cells['Keys'].Value = [string]$b[$rows[$i][0]]
     }
-    $s = 0.045; if ($b.Sensitivity) { [double]::TryParse($b.Sensitivity, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$s) | Out-Null }
-    $nSens.Value = [decimal][Math]::Min(0.5, [Math]::Max(0.005, $s))
+    $s = 1.0; if ($b.Sensitivity) { [double]::TryParse($b.Sensitivity, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$s) | Out-Null }
+    # A value under 0.2 is from an older bindings.ini (the stick's speed, 0.045 the default): as a multiplier.
+    if ($s -lt 0.2) { $s = $s / 0.045 }
+    $nSens.Value = [decimal][Math]::Round([Math]::Min(10, [Math]::Max(0.1, $s)), 3)
     $tAim.Text = [string]$b.AimSensitivity
     $mode = if ($b.SprintMode) { $b.SprintMode.ToLowerInvariant() } elseif ($b._scheme -eq 'classic') { 'click' } else { 'double' }
     if ($mode -eq 'twice') { $mode = 'double' } elseif ($mode -eq 'hold') { $mode = 'holdls' } elseif ($mode -eq 'tap') { $mode = 'tapa' }
