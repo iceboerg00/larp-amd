@@ -79,6 +79,7 @@ $spec = [ordered]@{
     hdr_paper_white = @('150', '^([89][0-9]|[1-4][0-9]{2}|500)$', 'a number of nits from 80 to 500')
     hdr_max_nits    = @('display', '^(display|[2-9][0-9]{2}|[1-9][0-9]{3}|10000)$', 'display or a number of nits from 200 to 10000')
     card_budget     = @('default', '^(default|[1-9][0-9]{3,5})$', 'default or a number of MB (as 16384)')
+    vram_limit      = @('off', '^(off|90|85|80|75|70|65|60|55|50)$', 'off or a share from 50 to 90 (as 80)')
 }
 # Options earlier packages wrote that no longer do anything: read and passed over.
 $gone = @('opt_null_skip')
@@ -205,6 +206,7 @@ if ($opt['opt_list_reuse'] -eq 'off') { $env:LARP_OPT_LIST_REUSE = '0' }
 if ($opt['opt_release_held'] -eq 'off') { $env:LARP_OPT_RELEASE_HELD = '0' }
 if ($opt['opt_window_clip'] -eq 'off') { $env:LARP_OPT_WINDOW_CLIP = '0' }
 if ($opt['kept_textures'] -ne 'default') { $env:LARP_KEPT_MIPS_MB = $opt['kept_textures'] }
+if ($opt['vram_limit'] -ne 'off') { $env:LARP_CARD_BUDGET_PERCENT = $opt['vram_limit'] }
 if ($opt['dlss_preset'] -ne 'default') { $env:LARP_DLSS_PRESET = $opt['dlss_preset'] }
 # HDR10: the game's HDR mode and its HDR menu show only with it (Windows' HDR must be on too).
 if ($opt['hdr'] -eq 'on') {

@@ -159,6 +159,7 @@ Every choice is saved to `options.ini` (and `bindings.ini` for keys) when you pr
 | When a shader is late | Wait for it | A number (4 or 8 ms) skips the draw after that long. Driving is smoother, but **a new material can show black until its shader is built**. Keep *Wait* if you see that. |
 | CPU cores | Fast cores | *Free* lets Windows place the threads; try it on Intel CPUs with E-cores that stutter. |
 | Kept texture levels | As much as the card allows | larp keeps texture detail the game let go, in case it's needed again, so **video memory fills to just under the card's budget and stays there**. That is a cache, not a leak. Cap it (2–16 GB) to leave room for other programs or recording. |
+| Video memory limit | Off | Holds larp to a share of the card's own memory: 90, 85, 80, 75, 70, 65, 60, 55 or 50%. Its caches and pools stay under it, leaving room for other programs or recording. The game's own streaming is set by its streaming budget. |
 | Video memory larp may use | What Windows allows | A lower budget for larp to keep to (for a card shared with other programs, or to test a smaller card). |
 | Game's streaming budget | The game's own | The game's own budget for streamed textures (6236 MB on the Series X). Lower it only if the card's memory fills up. |
 | Fast paths | On | Six internal speed-ups. Turn one off only to test a problem. |
@@ -275,6 +276,7 @@ Turn it on with *Mouse and keyboard → On* (Game tab). Set the game's control s
 | `cpu_cores` | fast, free, title | Performance |
 | `kept_textures` | default, MB | Performance → Kept texture levels |
 | `card_budget` | default, MB | Performance → Video memory larp may use |
+| `vram_limit` | off, 50–90 | Performance → Video memory limit |
 | `stream_budget` | default, MB | Performance → Streaming budget |
 | `opt_*` | on, off | Performance → Fast paths |
 | `heap_first_lane`, `heap_nonuniform`, `no_live_quads`, `amd_leave_out`, `wave_lanes`, `defer_discards` | see the file | Card fixes → AMD |

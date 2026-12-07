@@ -89,6 +89,35 @@ pub(crate) fn class(pool: Pool) -> Class {
     }
 }
 
+/// `LARP_CARD_BUDGET_PERCENT=<50..90>`: the budget held to that share of
+/// the card's own memory (the launcher's video memory limit), in bytes; 0
+/// for none. Read once.
+fn percent_cap() -> u64 {
+    static CAP: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    // (Asked again until the host device is there.)
+    if CAP.get().is_none() && crate::host::host().is_none() {
+        return 0;
+    }
+    *CAP.get_or_init(|| {
+        let Some(percent) = std::env::var("LARP_CARD_BUDGET_PERCENT")
+            .ok()
+            .and_then(|v| v.trim().trim_end_matches('%').parse::<u64>().ok())
+            .map(|p| p.clamp(50, 90))
+        else {
+            return 0;
+        };
+        let Some(total) = crate::host::host().and_then(|h| h.dedicated_video_memory()) else { return 0 };
+        let cap = total / 100 * percent;
+        tracing::info!(
+            percent,
+            card_mb = total >> 20,
+            budget_mb = cap >> 20,
+            "card memory: budget held to this share of the card's memory (LARP_CARD_BUDGET_PERCENT); the lower of it and the system's holds"
+        );
+        cap
+    })
+}
+
 /// The budget the launch asked for, in bytes; 0: the system's.
 static ASKED: AtomicU64 = AtomicU64::new(0);
 
@@ -158,7 +187,11 @@ fn look() -> (Option<Figures>, u64) {
     if l.at.is_some_and(|at| l.frame == frame && at.elapsed() < HELD) {
         return (l.figures, l.heaps);
     }
-    let asked = ASKED.load(Relaxed);
+    let asked = match (ASKED.load(Relaxed), percent_cap()) {
+        (0, cap) => cap,
+        (asked, 0) => asked,
+        (asked, cap) => asked.min(cap),
+    };
     l.figures = crate::host::host().and_then(|h| h.video_memory()).map(|[system, used, ..]| Figures {
         budget: if asked == 0 { system } else { system.min(asked) },
         system,

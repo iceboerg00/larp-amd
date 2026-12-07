@@ -13798,6 +13798,17 @@ impl Host {
     /// bytes: the budget and the use of the card's own memory, then of the
     /// PC's memory shared with the card (where the system moves what does
     /// not fit on the card).
+    /// The card's own memory in bytes (`DedicatedVideoMemory`), for a
+    /// budget asked as a share of it (`crate::cardmem`, `LARP_CARD_BUDGET_PERCENT`).
+    pub(crate) fn dedicated_video_memory(&self) -> Option<u64> {
+        use windows::Win32::Graphics::Dxgi::IDXGIAdapter1;
+        let adapter = self.adapter.as_ref()?;
+        let adapter: IDXGIAdapter1 = windows::core::Interface::cast(adapter).ok()?;
+        // SAFETY: a plain query.
+        let desc = unsafe { adapter.GetDesc1() }.ok()?;
+        Some(desc.DedicatedVideoMemory as u64)
+    }
+
     pub(crate) fn video_memory(&self) -> Option<[u64; 4]> {
         let adapter = self.adapter.as_ref()?;
         let mut own = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
