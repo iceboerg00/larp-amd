@@ -120,6 +120,8 @@ pub(crate) fn ui_pool_bytes_for_layout(legacy: (u32, u32), output: (u32, u32)) -
 }
 
 const RETAIL_BUILD: &str = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
+/// Output sizes served by [`ultrawide_output`].
+pub const ULTRAWIDE_OUTPUTS: [(u32, u32); 6] = [(2560, 1080), (3440, 1440), (3840, 1080), (3840, 1600), (5120, 1440), (5120, 2160)];
 const SETTINGS_COPY: u32 = 0x01d7_0b98;
 const STOCK_SETTINGS_COPY: &str = "9d8829e6720f7624fd7004b8905ccfd6e1d9c6610ec186100f8350e091344038";
 const SETTINGS_COPY_LEN: usize = 11;
@@ -275,6 +277,15 @@ mod ui_pool_tests {
         assert_eq!(ui_pool_bytes_for(3840, 2160), 0x0800_0000); // 128 MiB (exact Darner 4K S)
         assert_eq!(ui_pool_bytes_for(1664, 936), 0x04E0_0000); // 78 MiB
         assert_eq!(ui_pool_bytes_for(1280, 720), 0x0480_0000); // 72 MiB
+    }
+
+    #[test]
+    fn every_ultrawide_output_is_a_resolution_choice() {
+        use larp_game::settings::{SETTINGS, Target, size};
+        let choices = SETTINGS.iter().find(|s| matches!(s.target, Target::OutputSize { .. })).unwrap().choices;
+        for (w, h) in super::ULTRAWIDE_OUTPUTS {
+            assert!(choices.iter().any(|c| c.value == size(w, h)), "{w}x{h}");
+        }
     }
 }
 
