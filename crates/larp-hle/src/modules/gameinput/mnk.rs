@@ -260,7 +260,7 @@ fn parse(file: &str) -> Result<Bindings, String> {
         sprint: Vec::new(),
         sprint_mode: SprintMode::default(),
         stick_mouse: Vec::new(),
-        stick_both: true,
+        stick_both: false,
         aim: AimSettings::default(),
         vehicle_keys: true,
     };

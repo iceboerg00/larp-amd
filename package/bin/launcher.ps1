@@ -533,7 +533,7 @@ function Set-BindingsView($b) {
     $kNative.Checked = & $flag $b.NativeAim $true
     $kMenu.Checked = & $flag $b.MenuMouse $true
     $kVehicle.Checked = & $flag $b.VehicleKeys $true
-    $script:stickBoth = if (& $flag $b.StickMouseBoth $true) { 'on' } else { 'off' }
+    $script:stickBoth = if (& $flag $b.StickMouseBoth $false) { 'on' } else { 'off' }
     Update-Actions
 }
 $keyNames = '^([A-Za-z0-9]|Space|Enter|Esc|Tab|Shift|Ctrl|Alt|Backspace|Up|Down|Left|Right|Mouse[1-5]|WheelUp|WheelDown|0x[0-9A-Fa-f]{1,2})$'
