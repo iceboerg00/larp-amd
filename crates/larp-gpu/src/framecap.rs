@@ -107,7 +107,9 @@ pub(crate) fn shown_interval_us() -> u32 {
 fn smooth_asked() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = !std::env::var("LARP_FRAME_PACING").is_ok_and(|v| v.trim().eq_ignore_ascii_case("cap"));
+        // Off by default (7 Dec): held to the slow frames, an uneven title loses much of its average
+        // frame rate (20-38 fps against 37-43 with the cap alone).
+        let on = std::env::var("LARP_FRAME_PACING").is_ok_and(|v| v.trim().eq_ignore_ascii_case("smooth"));
         tracing::info!(
             smooth = on,
             "frame pacing: {} (LARP_FRAME_PACING)",

@@ -49,7 +49,7 @@ $spec = [ordered]@{
     xess_fg         = @('off', '^(off|2|3|4)$', 'off, 2, 3 or 4')
     # this package's
     resolution      = @('default', '^(default|monitor|[1-9][0-9]{2,4}x[1-9][0-9]{2,4})$', 'default, monitor or a size as 3440x1440')
-    frame_pacing    = @('smooth', '^(smooth|cap)$', 'smooth or cap')
+    frame_pacing    = @('cap', '^(smooth|cap)$', 'cap or smooth')
     weather         = @('off', '^(off|classic)$', 'off or classic')
     aim_vignette    = @('on', '^(on|off)$', 'on or off')
     lens_flare      = @('on', '^(on|off)$', 'on or off')
@@ -212,7 +212,7 @@ if ($resolution -ne 'default') {
 }
 if ($opt['prompts'] -ne 'auto') { $env:LARP_PROMPTS = $opt['prompts'] }
 $env:LARP_FRAME_CAP = $opt['frame_cap']
-if ($opt['frame_pacing'] -eq 'cap') { $env:LARP_FRAME_PACING = 'cap' }
+if ($opt['frame_pacing'] -eq 'smooth') { $env:LARP_FRAME_PACING = 'smooth' }
 # CNF's title patches (each checks the title's bytes first): the stuck weather, the aiming / speed
 # vignette, the lens flare; and the cursor hidden in fullscreen while a pad plays.
 if ($opt['weather'] -eq 'classic') { $env:LARP_WEATHER = 'classic' }

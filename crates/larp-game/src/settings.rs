@@ -806,7 +806,7 @@ pub const SETTINGS: &[Setting] = &[
     launcher("hdr", "HDR10 output", "HDR when Windows' HDR is on; the game then offers its HDR mode and menu.", "off", &[c("off", 0.0), c("on", 1.0)]),
     launcher("hdr_paper_white", "HDR menu and HUD brightness", "Paper white in nits.", "150", &[c("150", 0.0), c("100", 1.0), c("200", 2.0), c("250", 3.0), c("300", 4.0)]),
     launcher("hdr_max_nits", "HDR peak brightness", "display: what Windows reports.", "display", &[c("display", 0.0), c("400", 1.0), c("600", 2.0), c("1000", 3.0), c("1500", 4.0), c("4000", 5.0)]),
-    launcher("frame_pacing", "Frame pacing", "smooth: the game's frames held to the time they have lately taken, so they come evenly (frame generation's pictures with them); cap: as fast as the frame cap lets them.", "smooth", &[c("smooth", 0.0), c("cap", 1.0)]),
+    launcher("frame_pacing", "Frame pacing", "smooth: the game's frames held to the time they have lately taken, so they come evenly (frame generation's pictures with them); cap: as fast as the frame cap lets them.", "cap", &[c("smooth", 0.0), c("cap", 1.0)]),
     launcher("weather", "Weather fix", "classic: the stuck sunny weather walks through every weather type, so rain, storms and fog come back (after ZiZc3's VI-Patch, via CNF's larp).", "off", &[c("off", 0.0), c("classic", 1.0)]),
     launcher("aim_vignette", "Aim and speed vignette", "The black vignette when aiming or moving fast (after ZiZc3's VI-Patch, via Darner and CNF's larp).", "on", &[c("on", 0.0), c("off", 1.0)]),
     launcher("lens_flare", "Lens flare", "The game's lens flares (after ZiZc3's VI-Patch, via Darner and CNF's larp).", "on", &[c("on", 0.0), c("off", 1.0)]),
