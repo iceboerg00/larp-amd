@@ -1231,14 +1231,19 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
     LISTED.call_once(listed);
     CREATED[usize::from(p.computes())].fetch_add(1, Ordering::Relaxed);
     let p = shared(p);
+    // (In play: after the render phases were built, `wait_until_all_made`.)
     if first_draw()
-        && crate::cpus::WARM_OVER.load(Ordering::Relaxed)
+        && LOADING_UNTIL.lock().unwrap_or_else(|e| e.into_inner()).is_some()
         && p.made.get().is_none()
         && !p.shaders.is_empty()
         && super::skipped_shader(&p.shaders).is_none()
     {
-        // Kept when made, as a used one is, so its first draw finds it.
-        p.used.store(true, Ordering::Relaxed);
+        // Listed as drawn, so the next start makes and keeps it too.
+        if p.computes() {
+            super::created::note_dispatched(&p.key);
+        } else {
+            super::created::note_drawn(&p.key);
+        }
         start(&p, REQUESTED);
     } else {
         queue(&p);

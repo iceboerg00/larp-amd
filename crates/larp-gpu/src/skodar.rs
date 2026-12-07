@@ -893,7 +893,7 @@ pub(crate) fn presented() {
     }
     SHOWN.store(state.num_frames_actually_presented, Relaxed);
     // The panel's shown rate (F9) counts the frames Streamline added to the present.
-    crate::overlay::perf::presented_more(u64::from(state.num_frames_actually_presented.saturating_sub(1)));
+    crate::overlay::perf::presented_more(state.num_frames_actually_presented.saturating_sub(1));
     if state.num_frames_to_generate_max > 0 {
         MOST.store(state.num_frames_to_generate_max, Relaxed);
     }
