@@ -831,15 +831,21 @@ mod gpu {
     /// The heap handles (`(sampler, nonuniform)`) that translating `body` (a wave64 program
     /// with `wave64`) in a group of `threads` as `emit` does makes, and how many branches it
     /// took wave-wide. `host_wave32`: on a host whose widest wave is 32 lanes.
-    fn translated(body: &[u32], threads: u32, wave64: bool, host_wave32: bool) -> (Vec<(bool, bool)>, usize) {
+    fn translated_for(body: &[u32], threads: u32, wave64: bool, host_wave32: bool, host_amd: bool) -> (Vec<(bool, bool)>, usize) {
         super::super::shader::HEAP_HANDLES.with(|h| h.borrow_mut().clear());
         super::super::WIDENED.set(0);
-        let was = lower::TEST_HOST_WAVE32.replace(Some(host_wave32));
+        let was_wave = lower::TEST_HOST_WAVE32.replace(Some(host_wave32));
+        let was_amd = lower::TEST_HOST_AMD.replace(Some(host_amd));
         build_cs_with(body, false, [threads, 1, 1], wave64, true);
-        lower::TEST_HOST_WAVE32.set(was);
+        lower::TEST_HOST_AMD.set(was_amd);
+        lower::TEST_HOST_WAVE32.set(was_wave);
         let handles = super::super::shader::HEAP_HANDLES.with(|h| h.take());
         assert!(!handles.is_empty(), "no heap handle made");
         (handles, super::super::WIDENED.get())
+    }
+
+    fn translated(body: &[u32], threads: u32, wave64: bool, host_wave32: bool) -> (Vec<(bool, bool)>, usize) {
+        translated_for(body, threads, wave64, host_wave32, false)
     }
 
     /// [`translated`] for a wave32 program in a group of 32 threads.
@@ -927,6 +933,16 @@ mod gpu {
             assert_eq!(widened, 0, "{threads} threads: {handles:?}");
             assert!(all_non_uniform(&handles), "{threads} threads: {handles:?}");
         }
+    }
+
+    /// On an AMD wave64 host (RDNA 4 / RX 9000), widening a per-lane skip crashes
+    /// `amdxc64.dll` during pipeline compilation (#283), so AMD hosts fall back to
+    /// `NonUniformResourceIndex` without asking the retry to widen.
+    #[test]
+    fn a_wave64_join_on_an_amd_host_falls_back_to_non_uniform() {
+        let (handles, widened) = translated_for(&per_lane_skip64(), 128, true, false, true);
+        assert_eq!(widened, 0, "{handles:?}");
+        assert!(all_non_uniform(&handles), "{handles:?}");
     }
 
     /// [`per_lane_skip`] where the skip is not taken wave-wide (the form after the retry

@@ -2092,8 +2092,19 @@ pub fn set_host_amd(on: bool) {
     HOST_IS_AMD.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+#[cfg(test)]
+thread_local! {
+    /// For tests on this thread: [`host_is_amd`] as if the host were AMD (`Some(true)`) or
+    /// not (`Some(false)`), whatever [`set_host_amd`] said.
+    pub(super) static TEST_HOST_AMD: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
 /// Whether [`set_host_amd`] said the host GPU is AMD.
 pub(super) fn host_is_amd() -> bool {
+    #[cfg(test)]
+    if let Some(amd) = TEST_HOST_AMD.get() {
+        return amd;
+    }
     HOST_IS_AMD.load(std::sync::atomic::Ordering::Relaxed)
 }
 
@@ -9468,8 +9479,12 @@ impl<'a> Lower<'a> {
         if self.joined_alike(src) {
             return Ok(false);
         }
+        // On AMD wave64 hosts (RDNA 4 / RX 9000), the widened wave-wide skip triggers an
+        // access violation in amdxc64.dll+0x861b9f during pipeline compilation (#283);
+        // fall back to NonUniformResourceIndex on AMD.
         let widenable = matches!(self.x.native.io, StageIo::Cs(_))
             && !(self.x.native.wave64 && host_uses_wave32())
+            && !host_is_amd()
             && !LANE_PAIRS.get()
             && !LOCAL_WAVES.get()
             && self.whole_blocks.is_some();
