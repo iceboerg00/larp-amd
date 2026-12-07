@@ -65,6 +65,19 @@ $spec = [ordered]@{
     opt_release_held = @('on', '^(on|off)$', 'on or off')
     opt_window_clip = @('on', '^(on|off)$', 'on or off')
     kept_textures   = @('default', '^(default|[1-9][0-9]{2,5})$', 'default or a number of MB (as 4096)')
+    dlss_preset     = @('default', '^(default|j|k|l|m)$', 'default, j, k, l or m')
+    dlss_nr         = @('off', '^(off|on)$', 'off or on')
+    dlss_nr_build   = @('standard', '^(standard|fp16)$', 'standard or fp16')
+    dlss_nr_intensity = @('1.0', '^(0(\.[0-9]+)?|1(\.0+)?)$', 'a number from 0 to 1')
+    dlss_nr_structure = @('0.7', '^(0(\.[0-9]+)?|1(\.0+)?)$', 'a number from 0 to 1')
+    dlss_nr_tone    = @('0.3', '^(0(\.[0-9]+)?|1(\.0+)?)$', 'a number from 0 to 1')
+    dlss_nr_skin    = @('0.5', '^(0(\.[0-9]+)?|1(\.0+)?)$', 'a number from 0 to 1')
+    dlss_nr_model   = @('a', '^(a|b|c)$', 'a, b or c')
+    dlss_nr_network = @('b', '^(a|b)$', 'a or b')
+    dlss_nr_automask = @('on', '^(on|off)$', 'on or off')
+    hdr             = @('off', '^(off|on)$', 'off or on')
+    hdr_paper_white = @('150', '^([89][0-9]|[1-4][0-9]{2}|500)$', 'a number of nits from 80 to 500')
+    hdr_max_nits    = @('display', '^(display|[2-9][0-9]{2}|[1-9][0-9]{3}|10000)$', 'display or a number of nits from 200 to 10000')
     card_budget     = @('default', '^(default|[1-9][0-9]{3,5})$', 'default or a number of MB (as 16384)')
 }
 # Options earlier packages wrote that no longer do anything: read and passed over.
@@ -192,6 +205,44 @@ if ($opt['opt_list_reuse'] -eq 'off') { $env:LARP_OPT_LIST_REUSE = '0' }
 if ($opt['opt_release_held'] -eq 'off') { $env:LARP_OPT_RELEASE_HELD = '0' }
 if ($opt['opt_window_clip'] -eq 'off') { $env:LARP_OPT_WINDOW_CLIP = '0' }
 if ($opt['kept_textures'] -ne 'default') { $env:LARP_KEPT_MIPS_MB = $opt['kept_textures'] }
+if ($opt['dlss_preset'] -ne 'default') { $env:LARP_DLSS_PRESET = $opt['dlss_preset'] }
+# HDR10: the game's HDR mode and its HDR menu show only with it (Windows' HDR must be on too).
+if ($opt['hdr'] -eq 'on') {
+    $env:LARP_HDR = '1'
+    $env:LARP_HDR_PAPER_WHITE = $opt['hdr_paper_white']
+    if ($opt['hdr_max_nits'] -ne 'display') { $env:LARP_HDR_MAX_NITS = $opt['hdr_max_nits'] }
+}
+# DLSS 5 neural rendering: the model the launcher's Setup tab put in bin\dlssnr\<build>, copied to the
+# model folder (bin\dlss) where NGX looks; a .rar there is unpacked with Windows' tar first.
+if ($opt['dlss_nr'] -eq 'on') {
+    $nrDir = Join-Path $bin "dlssnr\$($opt['dlss_nr_build'])"
+    $nrDll = Join-Path $nrDir 'nvngx_dlssnr.dll'
+    if (-not (Test-Path -LiteralPath $nrDll)) {
+        $rar = Get-ChildItem -LiteralPath $nrDir -Filter *.rar -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($rar) {
+            Write-Host "DLSS 5: unpacking $($rar.Name) ..."
+            & tar.exe -xf $rar.FullName -C $nrDir
+            $found = Get-ChildItem -LiteralPath $nrDir -Recurse -Filter 'nvngx_dlssnr*.dll' | Select-Object -First 1
+            if ($found -and $found.FullName -ne $nrDll) { Copy-Item -LiteralPath $found.FullName $nrDll -Force }
+        }
+    }
+    $target = Join-Path $bin 'dlss\nvngx_dlssnr.dll'
+    if (Test-Path -LiteralPath $nrDll) {
+        $have = Get-Item -LiteralPath $target -ErrorAction SilentlyContinue
+        $want = Get-Item -LiteralPath $nrDll
+        if (-not $have -or $have.Length -ne $want.Length) { Copy-Item -LiteralPath $nrDll $target -Force }
+        $env:LARP_DLSS_NR = '1'
+        $env:LARP_DLSS_NR_INTENSITY = $opt['dlss_nr_intensity']
+        $env:LARP_DLSS_NR_STRUCTURE = $opt['dlss_nr_structure']
+        $env:LARP_DLSS_NR_TONE = $opt['dlss_nr_tone']
+        $env:LARP_DLSS_NR_SKIN = $opt['dlss_nr_skin']
+        $env:LARP_DLSS_NR_MODEL = @{ a = '0'; b = '1'; c = '2' }[$opt['dlss_nr_model']]
+        $env:LARP_DLSS_NR_PRESET = $opt['dlss_nr_network']
+        $env:LARP_DLSS_NR_AUTOMASK = $(if ($opt['dlss_nr_automask'] -eq 'on') { '1' } else { '0' })
+    } else {
+        Write-Host "DLSS 5: no model in $nrDir (the launcher's Setup tab: Add DLSS 5 model); this run is without it"
+    }
+}
 
 $logs = Join-Path $here 'logs'
 New-Item -ItemType Directory -Force $env:LARP_CACHE_DIR, $env:LARP_DATA_DIR, $logs | Out-Null

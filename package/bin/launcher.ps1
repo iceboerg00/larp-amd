@@ -209,6 +209,7 @@ $bStream = Add-Step 'streamline' 'NVIDIA Streamline (DLSS frame generation)' 'Do
 $bHeap = Add-Step 'heap' 'NVIDIA shader heap (stops Device Removed)' 'Set shader heap (admin)'
 $bPref = Add-Step 'pref' 'Windows graphics preference for larp.exe' 'Use high-performance GPU'
 $bHags = Add-Step 'hags' 'Hardware-accelerated GPU scheduling' 'Open graphics settings'
+$bNr = Add-Step 'nr' 'DLSS 5 model (nvngx_dlssnr.dll)' 'Add DLSS 5 model...'
 $script:y += 6
 Add-Label 'Output' $script:y 10 200 | Out-Null
 $script:y += 20
@@ -237,6 +238,11 @@ function Update-Status {
     $bPref.Enabled = $two -and -not (Test-GpuPreference)
     $status['hags'].Text = if (Test-Hags) { 'On' } else { 'Off: DLSS frame generation needs it (turn on, then restart Windows)' }
     $bHags.Enabled = -not (Test-Hags)
+    $nrHave = @('standard', 'fp16') | Where-Object {
+        $d = Join-Path $PSScriptRoot "dlssnr\$_"
+        (Test-Path -LiteralPath (Join-Path $d 'nvngx_dlssnr.dll')) -or @(Get-ChildItem -LiteralPath $d -Filter *.rar -ErrorAction SilentlyContinue).Count
+    }
+    $status['nr'].Text = if ($nrHave) { "Added: $($nrHave -join ', ') (Picture tab turns it on)" } else { 'Not added: from RTX Remix 1.6 (standard), or the FP16 build for older RTX cards' }
     $tabs.TabPages[0].Text = if ($dir -and (Test-GameDir $dir)) { 'Setup' } else { 'Setup (!)' }
 }
 # Runs a step of setup.ps1 and shows what it wrote.
@@ -266,6 +272,32 @@ $bStream.Add_Click({ $out.AppendText("Streamline: downloading, this can take a f
 $bHeap.Add_Click({ Invoke-Step { [void](Set-ShaderHeap -Yes) } })
 $bPref.Add_Click({ Invoke-Step { [void](Set-GpuPreference -Yes) } })
 $bHags.Add_Click({ Start-Process 'ms-settings:display-advancedgraphics' })
+$bNr.Add_Click({
+    $d = New-Object System.Windows.Forms.OpenFileDialog
+    $d.Title = 'DLSS 5 model: nvngx_dlssnr.dll (RTX Remix 1.6), or the FP16 build''s .rar or .dll'
+    $d.Filter = 'DLSS 5 model (*.dll;*.rar)|*.dll;*.rar'
+    if ($d.ShowDialog() -ne 'OK') { return }
+    $file = Get-Item -LiteralPath $d.FileName
+    $build = if ($file.Name -match 'fp16|compat') { 'fp16' } else { 'standard' }
+    $answer = [System.Windows.Forms.MessageBox]::Show("Add $($file.Name) as the $(if ($build -eq 'fp16') { 'FP16 (older RTX cards)' } else { 'standard (RTX 50)' }) model? No: the other one.", 'DLSS 5 model', 'YesNoCancel')
+    if ($answer -eq 'Cancel') { return }
+    if ($answer -eq 'No') { $build = if ($build -eq 'fp16') { 'standard' } else { 'fp16' } }
+    $dir = Join-Path $PSScriptRoot "dlssnr\$build"
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+    try {
+        if ($file.Extension -ieq '.rar') {
+            Copy-Item -LiteralPath $file.FullName $dir -Force
+            & tar.exe -xf (Join-Path $dir $file.Name) -C $dir
+            $found = Get-ChildItem -LiteralPath $dir -Recurse -Filter 'nvngx_dlssnr*.dll' | Select-Object -First 1
+            if ($found -and $found.FullName -ne (Join-Path $dir 'nvngx_dlssnr.dll')) { Copy-Item -LiteralPath $found.FullName (Join-Path $dir 'nvngx_dlssnr.dll') -Force }
+        } else {
+            Copy-Item -LiteralPath $file.FullName (Join-Path $dir 'nvngx_dlssnr.dll') -Force
+        }
+        $out.AppendText("DLSS 5 model ($build): added from $($file.FullName)`r`n")
+    } catch { $out.AppendText("DLSS 5 model: not added: $($_.Exception.Message)`r`n") }
+    finally { $form.Cursor = [System.Windows.Forms.Cursors]::Default; Update-Status }
+})
 
 # ================= Game =================
 $script:page = New-Page 'Game'
@@ -315,6 +347,28 @@ function Update-Ultra {
 }
 $choices['resolution'].Add_SelectedIndexChanged({ Update-Ultra })
 $cConsole.Add_SelectedIndexChanged({ Update-Ultra })
+
+# ================= Picture =================
+$script:page = New-Page 'Picture'
+Start-Column 0
+Add-Heading 'DLSS'
+Add-Choice 'dlss_preset' 'DLSS model preset' @(@('Default (M)', 'default'), @('K (transformer, best quality)', 'k'), @('J (less ghosting, more flicker)', 'j'), @('L (sharper, costlier)', 'l'), @('M (fast transformer)', 'm')) 'default' 'Which DLSS Super Resolution model runs (NVIDIA''s presets). K is NVIDIA''s quality default, M its Performance default, L its Ultra Performance one. Ray Reconstruction''s preset is in F10.' | Out-Null
+Add-Heading 'DLSS 5: 3D-Guided Neural Rendering'
+Add-Choice 'dlss_nr' 'Neural rendering' @(@('Off', 'off'), @('On', 'on')) 'off' 'NVIDIA''s DLSS 5 model re-lights and re-shades each frame after DLSS (photoreal lighting and materials). Needs DLSS (or DLAA) as the upscaler in F10 and the model added on the Setup tab. RTX 50 by NVIDIA''s word; the FP16 build is for older RTX cards. Costs a lot of GPU time; untested in larp.' | Out-Null
+Add-Choice 'dlss_nr_build' 'Model build' @(@('Standard (RTX 50)', 'standard'), @('FP16 (older RTX cards)', 'fp16')) 'standard' '' | Out-Null
+Add-Choice 'dlss_nr_intensity' 'Intensity' @(@('1.0 (full)', '1.0'), @('0.75', '0.75'), @('0.5', '0.5'), @('0.25', '0.25')) '1.0' 'How much of the model''s picture is shown over the game''s.' | Out-Null
+Add-Choice 'dlss_nr_structure' 'Structure' @(@('0.7 (RTX Remix''s)', '0.7'), @('1.0', '1.0'), @('0.5', '0.5'), @('0.3', '0.3'), @('0', '0')) '0.7' 'How much surface detail and material structure the model adds.' | Out-Null
+Add-Choice 'dlss_nr_tone' 'Tone' @(@('0.3 (RTX Remix''s)', '0.3'), @('0.5', '0.5'), @('0.7', '0.7'), @('0.1', '0.1'), @('0', '0')) '0.3' 'How much the model changes local lighting and tone.' | Out-Null
+Start-Column 570
+Add-Heading 'DLSS 5 (more)'
+Add-Choice 'dlss_nr_skin' 'Characters' @(@('0.5 (RTX Remix''s)', '0.5'), @('0.3', '0.3'), @('0.7', '0.7'), @('1.0', '1.0'), @('0 (leave faces alone)', '0')) '0.5' 'Structure strength on the characters the model finds (with Auto mask).' | Out-Null
+Add-Choice 'dlss_nr_automask' 'Auto mask' $onOff 'on' 'The model finds characters itself and treats them apart.' | Out-Null
+Add-Choice 'dlss_nr_model' 'Look' @(@('Model A', 'a'), @('Model B', 'b'), @('Model C', 'c')) 'a' 'NVIDIA''s three appearance models (RTX Remix''s Model A to C).' | Out-Null
+Add-Choice 'dlss_nr_network' 'Network' @(@('B: lighter (RTX Remix''s)', 'b'), @('A: full', 'a')) 'b' 'The network size: B costs less GPU time.' | Out-Null
+Add-Heading 'HDR'
+Add-Choice 'hdr' 'HDR10 output' @(@('Off (SDR)', 'off'), @('On', 'on')) 'off' 'Presents in HDR10 when Windows'' HDR is on for the monitor. Only then does the game offer its own HDR mode and HDR menu (in its Display settings). Off: SDR, as before.' | Out-Null
+Add-Choice 'hdr_paper_white' 'Menu and HUD brightness' @(@('150 nits', '150'), @('100 nits', '100'), @('200 nits', '200'), @('250 nits', '250'), @('300 nits', '300')) '150' 'The brightness of the menus, HUD and larp''s panels over HDR (paper white).' | Out-Null
+Add-Choice 'hdr_max_nits' 'Peak brightness' @(@('The monitor''s own', 'display'), @('400 nits', '400'), @('600 nits', '600'), @('1000 nits', '1000'), @('1500 nits', '1500'), @('4000 nits', '4000')) 'display' 'The peak the game tone-maps to. The monitor''s own is what Windows reports; set it lower if highlights clip.' | Out-Null
 
 # ================= Performance =================
 $script:page = New-Page 'Performance'

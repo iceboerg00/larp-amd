@@ -83,6 +83,11 @@ The base is larp-amd 4.5. Everything below is added to it.
 - **Frame counter:** the F9 counter includes frames generated through Streamline.
 - **Refused compute shaders:** some 64-lane compute shaders (the game's material classification) were refused on NVIDIA and never ran, which could leave materials black. They are now translated for 32-lane waves (from larp-dilih).
 
+### DLSS 5 and HDR (Picture tab)
+- **DLSS 5 3D-Guided Neural Rendering** (experimental). NVIDIA's DLSS-NR model runs on the upscaled picture after DLSS and re-lights and re-shades it, the way RTX Remix 1.6 uses it. You supply the model (`nvngx_dlssnr.dll` from RTX Remix 1.6, or the FP16 build for older RTX cards) with *Add DLSS 5 model* on the Setup tab. Its strength, look and network size are set on the Picture tab. It needs DLSS or DLAA as the upscaler.
+- **DLSS model preset:** J, K, L or M.
+- **HDR10 output:** a launcher option (it was only an environment switch before). With it on, and Windows' HDR on, the game offers its own HDR mode and HDR menu. Menu/HUD brightness and the peak brightness are set in the launcher.
+
 ### Performance
 - **Precompile:** shaders from earlier runs are built before the game starts, only when something has changed.
 - **Background shader building:** shaders are built on worker threads, and the ones that decide what is visible are built first.
@@ -104,6 +109,7 @@ Every choice is saved to `options.ini` (and `bindings.ini` for keys) when you pr
 |---|---|
 | Game folder | The folder with `game_scarlett_master.exe`. Saved in `game-dir.txt`. |
 | NVIDIA Streamline | Downloads NVIDIA's Streamline SDK into `bin\streamline` (NVIDIA's licence doesn't allow shipping it). Needed for the *NVIDIA Streamline* option. |
+| DLSS 5 model | *Add DLSS 5 model...* copies `nvngx_dlssnr.dll` (or the FP16 build's `.rar`, unpacked with Windows' own tar) into `bin\dlssnr\standard` or `bin\dlssnr\fp16`. |
 | NVIDIA shader heap | Raises the driver's shader memory for `larp.exe` from 512 MiB to 2 GiB (1 GiB on 8 GB cards). Without it, NVIDIA cards can crash with *Device Removed* once the ray-tracing shaders load. Needs one administrator prompt, and stays set. |
 | Graphics preference | On PCs with two GPUs, tells Windows to run `larp.exe` on the dedicated card. |
 | Hardware-accelerated GPU scheduling | Shows whether it's on. DLSS frame generation needs it. The button opens Windows' graphics settings. |
@@ -129,6 +135,18 @@ Every choice is saved to `options.ini` (and `bindings.ini` for keys) when you pr
 | Borderless fullscreen | The game's setting / On / Off | A window covering the whole screen: switching away is instant and VRR still works. |
 | Button prompts | Auto / Xbox / PlayStation / Keyboard | Which buttons the game's hints show. Auto shows PlayStation buttons when a DualSense or DualShock 4 is connected. |
 | Driving camera | The game's setting / Auto / Never re-centre / The game's own | Auto leaves the camera where the mouse put it for 1.5 s, then re-centres it. |
+
+### Picture
+| Option | Choices | What it does |
+|---|---|---|
+| DLSS model preset | Default (M) / K / J / L / M | Which DLSS Super Resolution model runs. K is NVIDIA's quality default, L costs more and looks sharper, M is faster. |
+| Neural rendering (DLSS 5) | Off / On | DLSS 5 3D-Guided Neural Rendering after DLSS. Needs the model added on the Setup tab and DLSS or DLAA in F10. It is expensive on the GPU and untested in larp. |
+| Model build | Standard / FP16 | Standard for RTX 50; the FP16 build for older RTX cards. |
+| Intensity / Structure / Tone / Characters | 0–1 | How much of the model's picture shows, how much surface detail it adds, how much it changes lighting, and how much it changes faces (RTX Remix's defaults: 1.0, 0.7, 0.3, 0.5). |
+| Auto mask / Look / Network | On / A, B, C / B, A | The model finds characters itself; NVIDIA's three looks; the lighter (B) or full (A) network. |
+| HDR10 output | Off / On | HDR when Windows' HDR is on. Only then does the game show its HDR mode and HDR menu. |
+| Menu and HUD brightness | 100–300 nits | Paper white for the menus, HUD and larp's panels over HDR. |
+| Peak brightness | Monitor's own / 400–4000 nits | The peak the game tone-maps to. |
 
 ### Performance
 | Option | Default | What it does |
