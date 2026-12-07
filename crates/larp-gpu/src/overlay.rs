@@ -480,6 +480,9 @@ fn half(v: f32) -> u16 {
 /// at least `picture.width * texel.bytes()`.
 pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch: usize) {
     let pq = (matches!(texel, Texel::Rgb10a2) && crate::hdr::hdr_active()).then(crate::hdr::paper_white);
+    // Each colour's PQ word once: nine powers a pixel made a redraw of the menu (every step of a
+    // scroll) take hundreds of milliseconds on the present's thread over HDR.
+    let mut pq_words: std::collections::HashMap<[u8; 3], u32> = std::collections::HashMap::new();
     let linear = |v: u8| {
         let c = f32::from(v) / 255.0;
         if c <= 0.04045 {
@@ -507,7 +510,7 @@ pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch:
                     Texel::Rgb10a2 => {
                         let ten = |v: u8| u32::from(v) * 1023 / 255;
                         let v = match pq {
-                            Some(white) => crate::hdr::pq_word([r, g, b], white),
+                            Some(white) => *pq_words.entry([r, g, b]).or_insert_with(|| crate::hdr::pq_word([r, g, b], white)),
                             None => ten(r) | ten(g) << 10 | ten(b) << 20 | 3 << 30,
                         };
                         out.add(4 * x).cast::<u32>().write_unaligned(v);

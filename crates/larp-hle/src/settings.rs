@@ -20,6 +20,7 @@
 
 mod file;
 mod menu;
+mod profile;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -298,6 +299,8 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "4" => Some(3.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
+        // A level by its text (it has no variable).
+        Target::QualityPreset | Target::Profile => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         // One of the title's sizes, by its text (`2560x1440`).
         Target::OutputSize { .. } => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         // The levels down, 0 to 2 (0 or 1 for a switch), or one of the
@@ -366,7 +369,7 @@ fn ours(target: Target, value: Option<f64>) {
             };
             larp_core::i18n::set_language(tag);
         }
-        Target::Field { .. } | Target::OutputSize { .. } => {}
+        Target::Field { .. } | Target::OutputSize { .. } | Target::QualityPreset | Target::Profile => {}
     }
 }
 
@@ -409,7 +412,7 @@ fn ours_status(target: Target) -> String {
         Target::Borderless => larp_gpu::borderless_status(),
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
-        Target::Language | Target::FirstPerson | Target::DarnerMouse | Target::VehicleCamera | Target::Field { .. } | Target::OutputSize { .. } => {
+        Target::Language | Target::FirstPerson | Target::DarnerMouse | Target::VehicleCamera | Target::QualityPreset | Target::Profile | Target::Field { .. } | Target::OutputSize { .. } => {
             String::new()
         }
     }
@@ -727,6 +730,8 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FirstPerson
             | Target::DarnerMouse
             | Target::VehicleCamera
+            | Target::QualityPreset
+            | Target::Profile
             | Target::Language => None,
         }
     }
@@ -770,6 +775,8 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FirstPerson
             | Target::DarnerMouse
             | Target::VehicleCamera
+            | Target::QualityPreset
+            | Target::Profile
             | Target::Language => {}
         }
     }

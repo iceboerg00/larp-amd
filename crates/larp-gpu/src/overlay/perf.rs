@@ -77,6 +77,17 @@ pub(crate) fn presented_more(n: u32) {
 static BUSY: AtomicU32 = AtomicU32::new(u32::MAX);
 static COPIED: AtomicU32 = AtomicU32::new(u32::MAX);
 
+/// Swap chain presents so far (generated frames included), for a profile
+/// of settings (`larp_hle` settings `profile`).
+pub fn presents() -> u64 {
+    PRESENTS.load(Ordering::Relaxed)
+}
+
+/// The card's busy share of the last second, in percent (NaN before the first).
+pub fn gpu_busy_percent() -> f32 {
+    f32::from_bits(BUSY.load(Ordering::Relaxed))
+}
+
 /// The frame line's figures of the second just counted (`host`'s meter).
 pub(crate) fn second(busy_percent: f64, copied_mb: f64) {
     BUSY.store((busy_percent as f32).to_bits(), Ordering::Relaxed);

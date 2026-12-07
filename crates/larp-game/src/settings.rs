@@ -73,6 +73,14 @@ pub enum Target {
     /// Display language for the layer's menu, overlay and advisor
     /// (`larp_core::i18n`): index into `LANGUAGE_TAGS`, or `None` for auto.
     Language,
+    /// Every quality option of the title's (those of Low, Medium, High and
+    /// Ultra) set to one level at once (`larp_hle` settings menu); itself
+    /// nothing of the title's.
+    QualityPreset,
+    /// A profile of the quality options (`larp_hle` settings `profile`):
+    /// each at each level for some seconds, the frame rate and the card's
+    /// busy share written to `logs\\settings-profile.csv`. 0 stop, 1 run.
+    Profile,
     /// A size, two u32 fields of the title's settings block: the width at
     /// `width_at`, the height at `height_at`. Its choices' values are
     /// [`size`]'s.
@@ -102,6 +110,8 @@ impl Target {
             Target::FirstPerson => Some("off"),
             Target::DarnerMouse => Some("off"),
             Target::VehicleCamera => Some("auto"),
+            Target::QualityPreset => Some("each option as set"),
+            Target::Profile => Some("off"),
         }
     }
 
@@ -125,6 +135,8 @@ impl Target {
             | Target::FirstPerson
             | Target::DarnerMouse
             | Target::VehicleCamera
+            | Target::QualityPreset
+            | Target::Profile
             | Target::Language => false,
         }
     }
@@ -587,6 +599,26 @@ pub const SETTINGS: &[Setting] = &[
         target: field(0x664, Kind::U32),
         choices: &[c("1", 1.0), c("2", 2.0), c("3", 3.0), c("4", 4.0)],
         when: When::Reset,
+        env: None,
+    },
+    Setting {
+        key: "profile_quality",
+        page: Page::Untested,
+        label: "Profile quality options",
+        about: "Run: each quality option below is set to Low, Medium, High and Ultra in turn (6 s each, about 15 minutes in all), and the frames a second and the card's busy share at each are written to logs\\settings-profile.csv; the options are set back after. Close this menu and stand still in one place meanwhile. Stop ends it.",
+        target: Target::Profile,
+        choices: &[c("stop", 0.0), c("run", 1.0)],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "quality_preset",
+        page: Page::Untested,
+        label: "All quality options",
+        about: "Sets every quality option below (Low, Medium, High, Ultra) to one level at once, to try a level across the board; each can then be changed on its own. The console's own values are a mix; levels above them may do nothing on a PC (Tools: logs\\settings-profile.csv after a profile run).",
+        target: Target::QualityPreset,
+        choices: QUALITY,
+        when: When::Now,
         env: None,
     },
     untested("desired_fps", "Desired frame rate", "A frame rate the title keeps beside the cap; no reader of it was found.", 0x49c, Kind::U32, &[c("30", 30.0), c("40", 40.0), c("60", 60.0)], When::Now),
