@@ -25,8 +25,8 @@ if (-not $Version) {
 $Version = $Version.Trim()
 $exe = Join-Path $root 'target\release\larp.exe'
 $replace = Join-Path $root 'target\shader-replace'
-if (-not (Test-Path -LiteralPath $exe)) { throw "no $exe: build first (cargo build --release --locked -p larp)" }
-if (-not (Test-Path -LiteralPath $replace)) { throw "no $replace: the build compiles it (dxc from the Windows SDK, or DXC=path\dxc.exe)" }
+if (-not (Test-Path -LiteralPath $exe)) { throw "no ${exe}: build first (cargo build --release --locked -p larp)" }
+if (-not (Test-Path -LiteralPath $replace)) { throw "no ${replace}: the build compiles it (dxc from the Windows SDK, or DXC=path\dxc.exe)" }
 
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path

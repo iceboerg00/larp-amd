@@ -403,6 +403,17 @@ Every release package ships every DLL it uses, unmodified from its maker, listed
 
 They are not kept in the repository. All but XeSS come from `larp-runtime.zip` (each file's SHA-256 is pinned in `package/runtime.sha256`; `tools\make-runtime-zip.ps1 -From <an install>` makes it); XeSS is downloaded from Intel's GitHub release, its SHA-256 pinned. The FP16 DLSS 5 build for older cards is not shipped (it is a modified build, not NVIDIA's): add it with *Add DLSS 5 model...*.
 
+### Releasing from your PC (no GitHub Actions)
+In the git clone (`push-to-github.cmd` makes one), run **`release.cmd`**: it asks for a version (default `vYYYY.MM.DD`) and a commit message, then
+
+1. commits what changed in the clone (`git add -A`);
+2. builds `larp.exe` and the shader replacements (`cargo build --release --locked -p larp`);
+3. makes the package with `tools\package.ps1`: the runtime DLLs from `larp-runtime.zip` beside the clone (or `-Runtime <path>`), Intel XeSS from Intel's release;
+4. pushes `main` and the tag as cuddlyblanket;
+5. makes the GitHub release with the zips and `SHA256SUMS.txt` (GitHub CLI `gh`; without it, it opens the new-release page and the `dist` folder to upload by hand).
+
+`release.cmd -Version v2026.12.07 -Message "What changed"` asks nothing; `-NoPush` stops after the package, to try it first. A release made this way says "Built locally", and the tag's GitHub Actions run (if Actions is on) leaves it alone.
+
 ### GitHub Actions
 `.github/workflows/build.yml` builds on every push to `main`, on pull requests and by hand (*Actions → build → Run workflow*):
 
