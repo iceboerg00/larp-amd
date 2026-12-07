@@ -403,6 +403,10 @@ fn load(device: &ID3D12Device) -> Result<Api, String> {
     if std::env::var("LARP_STREAMLINE").is_ok_and(|v| v.trim() == "0") {
         return Err("LARP_STREAMLINE=0: the layer's own DLSS frame generation (NGX) is used".to_owned());
     }
+    // Only one of them loads Streamline: Skodar, where it was chosen.
+    if crate::skodar::wanted() {
+        return Err("Skodar is the frame generator chosen; it loads Streamline itself".to_owned());
+    }
     nvidia_only(device)?;
     let dir = folder().ok_or("no folder for its files")?;
     let interposer = dir.join("sl.interposer.dll");

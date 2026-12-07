@@ -558,6 +558,13 @@ impl Stage {
     }
 }
 
+/// `LARP_DYNAMIC_DEPTH_BIAS=0`: every biased pipeline made with its own bias, as before
+/// DelusionFix (for an A/B on shadows); unset or anything else: dynamic depth bias where supported.
+fn dynamic_bias_wanted() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("LARP_DYNAMIC_DEPTH_BIAS").is_ok_and(|v| matches!(v.trim(), "0" | "off")))
+}
+
 // Biased shadow pipelines made once for every bias (dynamic depth bias),
 // by name. A weak index lets the existing warm-and-release policy reclaim
 // driver objects (DelusionFix).
@@ -720,7 +727,7 @@ impl HostPipeline {
     /// state `g`, or for one compute shader. With `quad`, the quad mask
     /// variant of the graphics one (`super::quad_pipeline`).
     pub(crate) fn new(shaders: &[Arc<Shader>], g: Option<&GraphicsState>, quad: bool) -> Option<HostPipeline> {
-        let dynamic = g.is_some_and(|g| g.host_raster(true).1.is_some()) && host()?.dynamic_depth_bias;
+        let dynamic = g.is_some_and(|g| g.host_raster(true).1.is_some()) && host()?.dynamic_depth_bias && dynamic_bias_wanted();
         let made = Self::build(shaders, g, quad, dynamic);
         if dynamic && made.is_none() && !super::blobs::passed_over() {
             return Self::build(shaders, g, quad, false);

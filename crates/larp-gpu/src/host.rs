@@ -717,20 +717,53 @@ mod host_ram_floor_tests {
 /// shadows), scaled down
 /// when free physical RAM is low. Never returns less than 2,000 ms.
 pub(crate) fn ram_idle_ms(avail_phys: Option<u64>) -> u64 {
+    idle_ms_for(avail_phys, memory_saver())
+}
+
+fn idle_ms_for(avail_phys: Option<u64>, saver: bool) -> u64 {
     const GIB: u64 = 1024 * 1024 * 1024;
-    const NORMAL_MS: u64 = 10_000;
-    const MODERATE_MS: u64 = 5_000;
+    // Memory Saver lets go sooner.
+    let normal_ms: u64 = if saver { 5_000 } else { 10_000 };
+    let moderate_ms: u64 = if saver { 3_000 } else { 5_000 };
     const HIGH_MS: u64 = 2_000;
     let Some(avail) = avail_phys else {
-        return NORMAL_MS;
+        return normal_ms;
     };
     if avail < 2 * GIB {
         HIGH_MS
     } else if avail < 4 * GIB {
-        MODERATE_MS
+        moderate_ms
     } else {
-        NORMAL_MS
+        normal_ms
     }
+}
+
+/// `LARP_MEMORY_SAVER` (GIMZZY's larp fork v3.0.0, from StarRock; GPL-3.0):
+/// loose shadows let go after 5 s idle instead of 10 (3 instead of 5 with
+/// under 4 GB free). `on`/`1`: always; `auto`: with 32 GB of installed RAM
+/// or less; `off`, `0`: never; unset: on (the default since 1.2.3, with `LARP_WC_KEEP`: PERF-GC-memory 33.0 fps,
+/// 4.2 long frames a minute against base 31.4 and 15.5-20.6).
+fn memory_saver() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = match std::env::var("LARP_MEMORY_SAVER").as_deref().map(|v| v.trim().to_ascii_lowercase()) {
+            Ok(v) if v == "on" || v == "1" => true,
+            Ok(v) if v == "auto" => {
+                let mut kib = 0u64;
+                // SAFETY: the call writes one u64 to our local.
+                let told = unsafe {
+                    windows_sys::Win32::System::SystemInformation::GetPhysicallyInstalledSystemMemory(&mut kib)
+                } != 0;
+                told && kib > 0 && kib <= 32 << 20
+            }
+            Ok(_) => false,
+            Err(_) => true,
+        };
+        if on {
+            tracing::info!("memory saver (LARP_MEMORY_SAVER): idle copies in the PC's memory let go sooner");
+        }
+        on
+    })
 }
 
 /// How many references are held on a host object (its COM count): ours
@@ -1922,6 +1955,9 @@ fn create() -> windows::core::Result<Host> {
                 dred.SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
             }
         }
+        // Skodar (Streamline, from larp-dilih), where its frame generation
+        // was chosen: loaded before the device, which it is then given.
+        crate::skodar::init();
         // The high-performance adapter with enhanced barriers (#852).
         let device = create_host_device()?;
         // Before Streamline, built-in passes or the title's pipelines make
@@ -1965,10 +2001,15 @@ fn create() -> windows::core::Result<Host> {
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
             .flatten();
-        let queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
-            Type: D3D12_COMMAND_LIST_TYPE_DIRECT,
-            ..Default::default()
-        })?;
+        // Through Skodar's (Streamline's) proxy of the device where its
+        // frame generation runs (the native queue behind it, for all of ours).
+        let queue: ID3D12CommandQueue = match crate::skodar::device_made(&device) {
+            Some(native) => native,
+            None => device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
+                Type: D3D12_COMMAND_LIST_TYPE_DIRECT,
+                ..Default::default()
+            })?,
+        };
         let compute: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
             Type: crate::queues::COMPUTE_TYPE,
             ..Default::default()
@@ -13648,9 +13689,12 @@ impl Host {
                 // The frame cap (`crate::framecap`), where Reflex does not
                 // hold to it: through Streamline's swap chain one present
                 // is all of a frame's pictures.
-                crate::framecap::pace(crate::streamline::active() && crate::dlssfg::running().is_some());
+                crate::framecap::pace(
+                    (crate::streamline::active() || crate::skodar::ready()) && crate::dlssfg::running().is_some(),
+                );
                 presented(p.swap_chain.Present(0, present_flags()));
                 crate::xefg::after_present();
+                crate::skodar::presented();
                 if flown != 0 {
                     present_ahead(flown, air, called.elapsed());
                 }
@@ -13733,7 +13777,8 @@ impl Host {
                     Quality: 0,
                 },
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                BufferCount: BUFFERS,
+                // Skodar: three, as the larp-framegen build gave Streamline's swap chain.
+                BufferCount: if crate::skodar::reflex_ready() { crate::dlssfg::SKODAR_BUFFERS } else { BUFFERS },
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
                 Flags: swap_chain_flags().0 as u32,
                 ..Default::default()
@@ -13742,7 +13787,25 @@ impl Host {
             // made (`crate::xefg`); else ours, and AMD's in its place when asked for
             // (`crate::fsrfg::wrap`): FSR frame generation then shows and paces its
             // frames itself. Where AMD's runtime took ours and failed, ours is made again.
-            let swap_chain = match crate::xefg::swap_chain(&factory, &self.device, &self.queues[crate::queues::GRAPHICS], hwnd, &desc) {
+            // Through Skodar's (Streamline's) proxies where its frame
+            // generation runs: its swap chain then shows the frames it makes.
+            let skodar = crate::skodar::swap_chain_factory(&factory).map(|(proxy, queue)| {
+                proxy.CreateSwapChainForHwnd(&queue, hwnd, &desc, None, None).and_then(|s| s.cast::<IDXGISwapChain3>())
+            });
+            let skodar = match skodar {
+                Some(Ok(swap_chain)) => {
+                    crate::skodar::swap_chain_made(true, None);
+                    Some(swap_chain)
+                }
+                Some(Err(e)) => {
+                    crate::skodar::swap_chain_made(false, Some(&e));
+                    None
+                }
+                None => None,
+            };
+            let swap_chain = match skodar {
+                Some(swap_chain) => swap_chain,
+                None => match crate::xefg::swap_chain(&factory, &self.device, &self.queues[crate::queues::GRAPHICS], hwnd, &desc) {
                 Some(intel) => intel,
                 None => {
                     let swap_chain = factory
@@ -13756,6 +13819,7 @@ impl Host {
                             .cast::<IDXGISwapChain3>()?,
                     }
                 }
+                },
             };
             crate::hdr::apply_swap_chain(&swap_chain, format);
             // DXGI's own Alt+Enter puts the swap chain into its full-screen
@@ -13917,6 +13981,20 @@ pub(crate) fn presented(result: windows::core::HRESULT) {
             message = %result.message(),
             "swap chain: Present did not plainly succeed (said once per result)"
         );
+    }
+}
+
+#[cfg(test)]
+mod memory_saver_tests {
+    use super::idle_ms_for;
+
+    #[test]
+    fn the_saver_halves_the_idle_time_but_not_the_low_ram_floor() {
+        const GIB: u64 = 1 << 30;
+        assert_eq!([idle_ms_for(Some(16 * GIB), false), idle_ms_for(Some(16 * GIB), true)], [10_000, 5_000]);
+        assert_eq!([idle_ms_for(Some(3 * GIB), false), idle_ms_for(Some(3 * GIB), true)], [5_000, 3_000]);
+        assert_eq!([idle_ms_for(Some(GIB), false), idle_ms_for(Some(GIB), true)], [2_000, 2_000]);
+        assert_eq!(idle_ms_for(None, true), 5_000);
     }
 }
 

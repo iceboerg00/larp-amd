@@ -296,7 +296,7 @@ pub(crate) fn wrap(
     // swap chain would present and pace them too, two pacers over one another (uneven frames).
     // FSR frame generation chosen later in the run is then paced by the layer.
     let dlss_generates = match crate::dlssfg::asked_generator() {
-        1 => true,
+        1 | 3 => true,
         2 => false,
         _ => nvidia,
     };

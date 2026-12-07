@@ -3060,8 +3060,13 @@ impl State {
             // The title may release the pipeline before it submits the list.
             list.keep(&p.pso);
             list.keep(&p.root);
+        }
         // Dynamic depth bias (DelusionFix): biased shadow pipelines share one
-        // host pipeline, the bias set on the list.
+        // host pipeline, the bias set on the list. Checked on every draw, not
+        // only when the pipeline changes: two shadow draws in a row can share
+        // the host pipeline and differ in bias (CNF's 2026-12-07 had this
+        // inside the pipeline-change test, so the second kept the first's
+        // bias: shadows on hair and fine detail lost or misplaced).
         if let Some(bias) = p.depth_bias
             && (changed_pipeline || self.host_depth_bias != Some(bias))
             && let Some(list9) = list.list9.as_ref()
@@ -3069,7 +3074,6 @@ impl State {
             // SAFETY: an open list whose PSO has dynamic depth bias enabled.
             unsafe { list9.RSSetDepthBias(bias[0], bias[1], bias[2]) };
             self.host_depth_bias = Some(bias);
-        }
         }
         for stage in &p.stages {
             let t = stage.translated();

@@ -40,8 +40,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -564,8 +564,48 @@ enum Job {
     Created,
 }
 
-/// Hands `blob` to the writer.
+/// Most bytes and jobs waiting for the writer: past them an entry is not
+/// written this run (the pipeline is made again next time) instead of the
+/// queue growing without bound while the disk is slow (DelusionFix 1.5.2,
+/// via CNF's larp 2026-12-07). `larp precompile` waits for room instead
+/// ([`wait_for_room`]).
+const MAX_WRITER_BYTES: u64 = 128 << 20;
+const MAX_WRITER_JOBS: usize = 1024;
+static WRITER_BYTES: AtomicU64 = AtomicU64::new(0);
+static WRITER_SKIPPED: AtomicU64 = AtomicU64::new(0);
+static WAIT_FOR_ROOM: AtomicBool = AtomicBool::new(false);
+
+/// From here on a full writer queue is waited on, not passed over
+/// (`larp precompile`, whose point is the entries).
+pub(crate) fn wait_for_room() {
+    WAIT_FOR_ROOM.store(true, Relaxed);
+}
+
+/// Takes `bytes` of the writer's room; whether there was room (always, in
+/// time, under [`wait_for_room`]). One entry alone always fits.
+fn reserve_bytes(bytes: u64) -> bool {
+    loop {
+        let taken = WRITER_BYTES.fetch_update(Relaxed, Relaxed, |used| {
+            used.checked_add(bytes).filter(|&total| total <= MAX_WRITER_BYTES || used == 0)
+        });
+        if taken.is_ok() {
+            return true;
+        }
+        if !WAIT_FOR_ROOM.load(Relaxed) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Hands `blob` to the writer; past the writer's room it is not written
+/// this run.
 fn queue(name: &str, blob: Arc<[u8]>, replace: bool) {
+    let bytes = blob.len() as u64;
+    if !reserve_bytes(bytes) {
+        WRITER_SKIPPED.fetch_add(1, Relaxed);
+        return;
+    }
     QUEUED
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -573,23 +613,25 @@ fn queue(name: &str, blob: Arc<[u8]>, replace: bool) {
         .insert(name.to_owned(), blob.clone());
     COUNTS.queue_peak.fetch_max(COUNTS.queue.fetch_add(1, Relaxed) + 1, Relaxed);
     if !send(Job::Entry { name: name.to_owned(), blob, replace }) {
-        forget(name);
+        WRITER_SKIPPED.fetch_add(1, Relaxed);
+        forget(name, bytes);
     }
 }
 
-/// The entry named `name` is no longer in the queue.
-fn forget(name: &str) {
+/// The entry named `name`, of `bytes`, is no longer in the queue.
+fn forget(name: &str, bytes: u64) {
     if let Some(queued) = QUEUED.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         queued.remove(name);
     }
+    WRITER_BYTES.fetch_sub(bytes, Relaxed);
     COUNTS.queue.fetch_sub(1, Relaxed);
 }
 
 /// Sends `job` to the writer, started on first use; whether it went.
 fn send(job: Job) -> bool {
-    static WRITER: OnceLock<Option<Mutex<Sender<Job>>>> = OnceLock::new();
+    static WRITER: OnceLock<Option<Mutex<SyncSender<Job>>>> = OnceLock::new();
     let writer = WRITER.get_or_init(|| {
-        let (sender, jobs) = channel::<Job>();
+        let (sender, jobs) = sync_channel::<Job>(MAX_WRITER_JOBS);
         let spawned = std::thread::Builder::new().name("larp-pipeline-blobs".into()).spawn(move || {
             // Below the title's threads and ours that it waits for.
             // SAFETY: a plain call on our own thread.
@@ -601,7 +643,7 @@ fn send(job: Job) -> bool {
                 match job {
                     Job::Entry { name, blob, replace } => {
                         write(&name, &blob, replace);
-                        forget(&name);
+                        forget(&name, blob.len() as u64);
                     }
                     Job::Created => {
                         save_created();
@@ -620,7 +662,14 @@ fn send(job: Job) -> bool {
     });
     writer
         .as_ref()
-        .is_some_and(|sender| sender.lock().unwrap_or_else(|e| e.into_inner()).send(job).is_ok())
+        .is_some_and(|sender| {
+            let sender = sender.lock().unwrap_or_else(|e| e.into_inner());
+            if WAIT_FOR_ROOM.load(Relaxed) {
+                sender.send(job).is_ok()
+            } else {
+                sender.try_send(job).is_ok()
+            }
+        })
 }
 
 /// Writes the entry named `name` (the writer's thread): to a temporary
@@ -674,9 +723,10 @@ pub(crate) fn save_soon() {
     if !super::created::waiting() && WRITTEN.load(Relaxed) == written {
         return;
     }
-    LAST.store(now, Relaxed);
-    WRITTEN.store(written, Relaxed);
-    send(Job::Created);
+    if send(Job::Created) {
+        LAST.store(now, Relaxed);
+        WRITTEN.store(written, Relaxed);
+    }
 }
 
 /// At the end (`end_title`): waits up to 2 s for the
@@ -757,6 +807,8 @@ fn say(at: &str) {
         no_blob_from_host = COUNTS.blob_failed.load(Relaxed),
         queue_now = COUNTS.queue.load(Relaxed),
         queue_peak = COUNTS.queue_peak.load(Relaxed),
+        queued_mb = WRITER_BYTES.load(Relaxed) >> 20,
+        skipped_at_writer_limit = WRITER_SKIPPED.load(Relaxed),
         writes = %COUNTS.write.text(),
         get_cached_blob = %COUNTS.get_blob.text(),
         reads = %COUNTS.read.text(),

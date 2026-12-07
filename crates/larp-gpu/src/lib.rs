@@ -76,6 +76,7 @@ mod drivercache;
 mod gbuffer;
 mod rrdecode;
 pub mod streamline;
+pub mod skodar;
 pub mod descriptor;
 pub mod device;
 mod draw;

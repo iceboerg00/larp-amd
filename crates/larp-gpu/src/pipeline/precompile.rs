@@ -80,6 +80,8 @@ pub fn translate(containers: &[Vec<u8>], jobs: usize) -> usize {
 /// that check (the translation of the game's files).
 pub fn pipelines(used_only: bool, if_needed: bool, jobs: usize, first: impl FnOnce()) -> Result<Done, String> {
     let began = Instant::now();
+    // Every entry written: a full writer queue is waited on, not passed over.
+    super::blobs::wait_for_room();
     let (key, folder) = key().ok_or("no host device or no cache folder")?;
     let dir = super::blobs::dir().ok_or("no cache folder")?;
     let list = super::created::list();

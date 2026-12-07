@@ -12915,7 +12915,11 @@ impl<'a> Lower<'a> {
                     // (the high one too), as the console does: blocky smoke, fire and blood
                     // otherwise. From Gimzzy-Larp 2.0.0 (`finish_f16`).
                     let mut f = half(self, h)?.ok_or("a packed input half no element holds")?;
-                    if let Fields::Valu(v) = &inst.fields {
+                    // `LARP_INTERP_F16_FIX=0`: the low half only, without omod and clamp, as before
+                    // (for an A/B; a switch of the shader cache's key).
+                    if let Fields::Valu(v) = &inst.fields
+                        && interp_f16_fix()
+                    {
                         if v.omod != 0 {
                             let factor = [1.0f32, 2.0, 4.0, 0.5][usize::from(v.omod)];
                             let factor = self.s.m.f32(factor.to_bits());
@@ -15912,4 +15916,11 @@ mod int_image_load_tests {
         assert!(names.iter().any(|n| n == "dx.op.textureLoad.f32"), "{names:?}");
         assert!(!names.iter().any(|n| n == "dx.op.textureLoad.i32"), "{names:?}");
     }
+}
+
+/// `LARP_INTERP_F16_FIX` (read once): unless `0` or `off`, `v_interp_p2_f16` obeys omod, clamp and
+/// the half opsel names (Gimzzy-Larp's `finish_f16`).
+fn interp_f16_fix() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("LARP_INTERP_F16_FIX").is_ok_and(|v| matches!(v.trim(), "0" | "off")))
 }

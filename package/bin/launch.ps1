@@ -58,6 +58,11 @@ $spec = [ordered]@{
     ds_haptics      = @('auto', '^(auto|off)$', 'auto or off')
     ds_lightbar     = @('game', '^(game|off|red|amber|magenta|white|#?[0-9a-fA-F]{6})$', 'game, off, a colour name or RRGGBB')
     guards          = @('on', '^(on|off)$', 'on or off')
+    first_draw      = @('off', '^(on|off)$', 'on or off')
+    memory_saver    = @('on', '^(on|off)$', 'on or off')
+    rt_narrow_barriers = @('on', '^(on|off)$', 'on or off')
+    interp_f16_fix  = @('on', '^(on|off)$', 'on or off')
+    dynamic_depth_bias = @('on', '^(on|off)$', 'on or off')
     monitor         = @('primary', '^(primary|[1-9]|\\\\\.\\display[0-9]+)$', 'primary, a number (1, 2, ...) or a device name as \\.\DISPLAY2')
     borderless      = @('menu', '^(menu|on|off)$', 'menu, on or off')
     prompts         = @('auto', '^(auto|xbox|playstation|keys)$', 'auto, xbox, playstation or keys')
@@ -230,6 +235,13 @@ if ($opt['ds_haptics'] -eq 'off') { $env:LARP_DS_HAPTICS = '0' }
 if ($opt['ds_lightbar'] -ne 'game') { $env:LARP_DS_LIGHTBAR = $opt['ds_lightbar'] }
 # The stability guards and the copy group (cnf-extras via CNF's larp), on by default in larp.exe.
 if ($opt['guards'] -eq 'off') { $env:LARP_DEFAULTS = 'off' }
+# larp-dilih 1.2.3 (GIMZZY): pipelines made at once in play; memory saver and write-combined keep.
+if ($opt['first_draw'] -eq 'on') { $env:LARP_FIRST_DRAW = '1' }
+if ($opt['memory_saver'] -eq 'off') { $env:LARP_MEMORY_SAVER = 'off'; $env:LARP_WC_KEEP = '0' }
+# Switches for an A/B on a picture problem.
+if ($opt['rt_narrow_barriers'] -eq 'off') { $env:LARP_RT_NARROW_BARRIERS = '0' }
+if ($opt['interp_f16_fix'] -eq 'off') { $env:LARP_INTERP_F16_FIX = '0' }
+if ($opt['dynamic_depth_bias'] -eq 'off') { $env:LARP_DYNAMIC_DEPTH_BIAS = '0' }
 # The monitor the game opens on (its refresh sets the frame cap's auto).
 if ($opt['monitor'] -ne 'primary') { $env:LARP_MONITOR = $opt['monitor'] }
 # Streamline's swap chain and Intel's cannot both be the swap chain: XeSS frame generation, asked

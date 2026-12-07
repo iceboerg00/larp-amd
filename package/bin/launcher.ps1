@@ -208,6 +208,11 @@ function Get-GameChoice([string]$key) { $c = $gameChoices[$key]; $c.Tag[$c.Selec
 function Set-GameChoice([string]$key, [string]$value) {
     $c = $gameChoices[$key]
     for ($i = 0; $i -lt $c.Tag.Count; $i++) { if ($c.Tag[$i][1] -eq $value) { $c.SelectedIndex = $i; return } }
+    # A value the game's settings file does not list yet (written by an older larp.exe, refreshed at
+    # the next start): added, so that a maker tab's pick of it is kept.
+    if ($c.Tag -is [System.Collections.Generic.List[object]]) {
+        $c.Tag.Add(@($value, $value)); [void]$c.Items.Add($value); $c.SelectedIndex = $c.Items.Count - 1
+    }
 }
 $onOff = @(@('On', 'on'), @('Off', 'off'))
 function Start-Column([int]$left) { $script:col = $left; $script:y = 12 }
@@ -560,6 +565,9 @@ Add-Choice 'pipeline_hold' 'First screen waits for' @(@('All shaders (default)',
 Add-Choice 'pipeline_wait' 'When a shader is late' @(@('Wait for it (always right)', 'full'), @('Wait at most 8 ms', '8'), @('Wait at most 4 ms', '4')) 'full' 'Full: a draw waits until its shader is built. A number: after that long the draw is skipped this frame; smoother while driving, but a new material can show black or missing until its shader is built (minutes after an update).' | Out-Null
 Add-Choice 'cpu_cores' 'CPU cores' @(@('Fast cores (default)', 'fast'), @('Free (Windows decides)', 'free'), @('The game''s own', 'title')) 'fast' 'Fast: the game''s threads on the fastest cores (or those with the bigger cache on X3D CPUs). Free: Windows places them; try it on Intel CPUs with E-cores that stutter.' | Out-Null
 Start-Column 570
+Add-Choice 'first_draw' 'Shaders made in play' @(@('As the game asks (default)', 'off'), @('All at once', 'on')) 'off' 'All at once: every shader the game creates while you play is built right away instead of when first drawn (GIMZZY, via larp-dilih). Fewer first-sight hitches; larp-dilih measured about 3.7 GB more memory.' | Out-Null
+Add-Heading 'PC memory'
+Add-Choice 'memory_saver' 'Memory saver' @(@('On (default)', 'on'), @('Off', 'off')) 'on' 'Idle copies in the PC''s memory are let go after 5 s instead of 10, and freed write-combined pages are kept for reuse (up to 64 MB) instead of handed back and asked for again (GIMZZY, via larp-dilih 1.2.3: fewer long frames on 32 GB PCs).' | Out-Null
 Add-Heading 'Video memory'
 Add-Choice 'kept_textures' 'Kept texture levels' @(@('As much as the card allows (default)', 'default'), @('At most 16 GB', '16384'), @('At most 8 GB', '8192'), @('At most 4 GB', '4096'), @('At most 2 GB', '2048')) 'default' 'larp keeps detailed texture levels the game let go, in case it asks again: video memory fills up to just under the card''s budget and stays there. That is a cache, not a leak. Cap it to keep memory for other programs or recording.' | Out-Null
 Add-GameChoice 'vram_limit' 'Video memory limit' @(@('Default (off: Windows'' budget)', 'default'), @('Off', 'off'), @('90% of the card''s memory', '90%'), @('85% of the card''s memory', '85%'), @('80% of the card''s memory', '80%'), @('75% of the card''s memory', '75%'), @('70% of the card''s memory', '70%'), @('65% of the card''s memory', '65%'), @('60% of the card''s memory', '60%'), @('55% of the card''s memory', '55%'), @('50% of the card''s memory', '50%')) 'Holds larp to a share of the card''s own memory (90% at most): the kept textures and the layer''s pools stay under it, leaving room for other programs or recording. Shared with F10, where a change applies at once. The game''s own streaming is not cut by it (see its budget below).' | Out-Null
@@ -630,7 +638,7 @@ function Sync-MakerPicks {
 }
 function Get-TechName([string]$key, [string]$v) {
     $names = @{ dlss = 'NVIDIA DLSS (NVIDIA tab)'; 'dlss-rr' = 'NVIDIA DLSS Ray Reconstruction (NVIDIA tab)'; fsr = 'AMD FSR (AMD tab)'; off = 'off'; default = 'the game''s own' }
-    if ($key -eq 'frame_generator') { $names = @{ dlss = 'NVIDIA DLSS (NVIDIA tab)'; fsr = 'AMD FSR (AMD tab)'; default = 'the default (DLSS on NVIDIA, else FSR)' } }
+    if ($key -eq 'frame_generator') { $names = @{ dlss = 'NVIDIA DLSS (NVIDIA tab)'; skodar = 'Skodar (DLSS through Streamline, NVIDIA tab)'; fsr = 'AMD FSR (AMD tab)'; default = 'the default (DLSS on NVIDIA, else FSR)' } }
     if ($names.ContainsKey($v)) { $names[$v] } else { $v }
 }
 function Update-TechStatus {
@@ -677,7 +685,7 @@ Add-RowChoice 'rr_mode'
 Add-RowChoice 'rr_preset'
 Add-Choice 'dlss_preset' 'DLSS model preset' @(@('Default (M)', 'default'), @('K (transformer, best quality)', 'k'), @('J (less ghosting, more flicker)', 'j'), @('L (sharper, costlier)', 'l'), @('M (fast transformer)', 'm')) 'default' 'Which DLSS Super Resolution model runs (NVIDIA''s presets). K is NVIDIA''s quality default, M its Performance default, L its Ultra Performance one.' | Out-Null
 Add-Heading 'DLSS frame generation and Reflex'
-Add-MakerPick 'frame_generator' 'Frame generator' @(, @('DLSS frame generation', 'dlss')) 'Not DLSS (another maker''s)' 'NVIDIA''s generator: 2x to 4x on RTX 50 (the multiplier is on the Game tab). Works with either upscaler.'
+Add-MakerPick 'frame_generator' 'Frame generator' @(@('DLSS frame generation', 'dlss'), @('Skodar (DLSS through Streamline, larp-dilih''s)', 'skodar')) 'Not DLSS (another maker''s)' 'NVIDIA''s generator: 2x to 4x on RTX 50 (the multiplier is on the Game tab). Skodar: the same model driven as larp-dilih 1.2.3 does, with Streamline''s own swap chain, the game''s camera and its picture without the HUD (fewer torn edges and HUD smears); RTX 40 and 50, taken at the next start, the Streamline row below does not matter for it.'
 Add-Choice 'streamline' 'NVIDIA Streamline' @(@('Off: DLSS frame generation through NGX (default)', 'off'), @('On: through Streamline', 'on')) 'off' 'How DLSS frame generation runs. Off (default): through NGX, the tested path. On: through NVIDIA''s Streamline (bin\streamline); it turns Reflex on while it runs, as it needs it. Try it if NGX frame generation paces badly.' | Out-Null
 Add-RowChoice 'reflex'
 Add-RowChoice 'dlss_mfg_unlock' 'RTX 40 cards: lets DLSS frame generation make 3x and 4x (NVIDIA''s model and Streamline changed in memory; nothing changes if their versions do not match). Needs Streamline on (above). RTX 40 has no hardware pacing past 2x. RTX 50 has it already. From CNF''s larp.'
@@ -729,6 +737,9 @@ Add-Label 'Intel CPUs with E-cores that stutter: CPU cores = Free on the Perform
 $script:page = New-Page 'Diagnostics'
 Start-Column 0
 Add-Heading 'Any card: for crash reports and tests'
+Add-Choice 'rt_narrow_barriers' 'Ray-tracing barriers' @(@('Narrow (default)', 'on'), @('Wide (to test)', 'off')) 'on' 'Narrow: structure copies wait only on what they wrote (CNF''s larp). Wide: on every write before them, as before; try it if ray-traced shadows or reflections flicker.' | Out-Null
+Add-Choice 'interp_f16_fix' '16-bit interpolation fix' @(@('On (default)', 'on'), @('Off (to test)', 'off')) 'on' 'Gimzzy''s fix for blocky smoke, fire and blood. Off only to test a lighting or hair problem; shaders translate again once when changed.' | Out-Null
+Add-Choice 'dynamic_depth_bias' 'Shared shadow pipelines' @(@('On (default)', 'on'), @('Off (to test)', 'off')) 'on' 'On: shadow passes with different depth bias share one pipeline (DelusionFix). Off: one each, as before; try it if shadows look misplaced.' | Out-Null
 Add-Choice 'guards' 'Stability guards' @(@('On (default)', 'on'), @('Off (to test a problem)', 'off')) 'on' 'Hang and crash guards and the copy group, from a public larp smoothness patch via CNF''s larp: a stuck lookup bounded, a record set kept under its limit, card waits timed, a panic in a hook caught, small copies from standing heaps and made ahead, lists sent as each is ready.' | Out-Null
 Add-Choice 'gpu_debug' 'GPU crash data' @(@('Off', 'off'), @('On', 'on')) 'off' 'Records how far the card came, so a "device removed" crash names the shader in logs\play.log. Costs speed: on only to send a crash log (Zip logs).' | Out-Null
 Add-Choice 'fg_hudless' 'Frame generation without HUD' @(@('Off', 'off'), @('On (HUD does not ghost)', 'on')) 'off' 'Generated frames are made from the picture without the HUD, so the HUD does not smear. One crash report at a cutscene with it on (RX 9000).' | Out-Null
