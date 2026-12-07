@@ -78,6 +78,7 @@ mod rrdecode;
 pub mod streamline;
 pub mod skodar;
 pub mod tonemap;
+pub mod postfx;
 pub mod descriptor;
 pub mod device;
 mod draw;

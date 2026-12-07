@@ -296,6 +296,26 @@ fn fallback(keys: &[KeyState]) -> PadState {
     }
 }
 
+/// Whether a stick of `pad` was pushed past half way since the last poll
+/// (`held`: it was at the last poll; updated).
+fn stick_pushed(held: &mut bool, pad: &PadState) -> bool {
+    let now = [pad.left_x, pad.left_y, pad.right_x, pad.right_y].iter().any(|v| v.abs() > 0.5);
+    let pushed = now && !*held;
+    *held = now;
+    pushed
+}
+
+#[cfg(test)]
+#[test]
+fn a_held_stick_counts_once() {
+    let mut held = false;
+    let pad = PadState { left_x: 0.8, ..Default::default() };
+    assert!(stick_pushed(&mut held, &pad));
+    assert!(!stick_pushed(&mut held, &pad), "held: not again");
+    assert!(!stick_pushed(&mut held, &PadState::default()));
+    assert!(stick_pushed(&mut held, &pad), "pushed anew");
+}
+
 /// A pad with the keyboard's stand-in state on top: its buttons added, and
 /// a trigger or stick the keys drive taking the keys' value while held.
 fn with_keys(pad: PadState, keys: &PadState) -> PadState {
@@ -617,6 +637,9 @@ struct State {
     running: Vec<(u64, ThreadId)>,
     /// Key and mouse-button taps kept until the title reads the pad ([`taps`]).
     taps: taps::Taps,
+    /// Per host slot: a stick was past half way at the last poll
+    /// ([`stick_pushed`]).
+    sticks_held: [bool; PADS],
 }
 
 pub struct Hub {
@@ -670,6 +693,7 @@ impl Hub {
                 pending: Vec::new(),
                 running: Vec::new(),
                 taps: Default::default(),
+                sticks_held: [false; PADS],
             }),
             returned: Condvar::new(),
         }));
@@ -812,7 +836,20 @@ impl State {
         let typed = self.taps.poll(typed, mnk::enabled(), now);
         // The input used last, for the button prompts: a host pad pressing something, or the
         // keys and mouse buttons (with mouse and keyboard on, also the mouse moving the camera).
-        let pad_used = pads.iter().flatten().any(PadState::pressed);
+        // A stick counts when it is pushed, not while it stays held (or drifts past the
+        // dead zone): a held stick no longer keeps taking the input from the keyboard
+        // (DelusionFix 1.6.0, CNF's rising-edge rule).
+        let mut pad_used = false;
+        for (slot, pad) in pads.iter().enumerate() {
+            let Some(pad) = pad else {
+                self.sticks_held[slot] = false;
+                continue;
+            };
+            let pushed = stick_pushed(&mut self.sticks_held[slot], pad);
+            if pushed || pad.buttons != 0 || pad.left_trigger > 0.25 || pad.right_trigger > 0.25 {
+                pad_used = true;
+            }
+        }
         let keys_used = typed.pressed() || crate::mouselook::moved_lately();
         if pad_used || keys_used {
             let keyboard = keys_used && !pad_used;

@@ -13630,11 +13630,27 @@ impl Host {
             }
             if drawn {
                 to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
-                if !whole {
-                    crate::planes::record(self, list, &back, [width, height], format, texture, format, false);
-                }
-                for plane in &over {
-                    crate::planes::record(self, list, &back, [width, height], format, &plane.0.texture, plane.1, true);
+                // The picture and one interface plane in one draw where it gives the same (`crate::planes`).
+                let fused = if !whole && let [plane] = &over[..] {
+                    crate::planes::record_composite(
+                        self,
+                        list,
+                        &back,
+                        [width, height],
+                        format,
+                        (texture, format),
+                        (&plane.0.texture, plane.1),
+                    )
+                } else {
+                    false
+                };
+                if !fused {
+                    if !whole {
+                        crate::planes::record(self, list, &back, [width, height], format, texture, format, false);
+                    }
+                    for plane in &over {
+                        crate::planes::record(self, list, &back, [width, height], format, &plane.0.texture, plane.1, true);
+                    }
                 }
             }
             let capture = crate::capture::wanted(frame)

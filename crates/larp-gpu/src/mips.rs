@@ -508,13 +508,26 @@ struct Mips {
 static MIPS: Mutex<Option<Mips>> = Mutex::new(None);
 
 fn with_mips<R>(f: impl FnOnce(&mut Mips) -> R) -> R {
-    let mut g = MIPS.lock().unwrap_or_else(|e| e.into_inner());
-    f(g.get_or_insert_with(Mips::default))
+    let (ret, evicted) = {
+        let mut g = MIPS.lock().unwrap_or_else(|e| e.into_inner());
+        let m = g.get_or_insert_with(Mips::default);
+        let ret = f(m);
+        let evicted = std::mem::take(&mut m.store.evicted);
+        (ret, evicted)
+    };
+    // Drop evicted kept textures (and their `Arc<Hosted>` retirements) outside `MIPS`.
+    drop(evicted);
+    ret
 }
 
 /// Buffers registered and not landed: with none, a request's destination
 /// is title memory, with no look at the map ([`destination`]).
 static BUFFERS: AtomicU64 = AtomicU64::new(0);
+
+/// Lock-free mirrors so `Host::mips_send` skips `OPS` and `MIPS` locks when idle.
+static HAS_OPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static KEPT_COUNT: AtomicU64 = AtomicU64::new(0);
+static TRIM_FRAME: AtomicU64 = AtomicU64::new(u64::MAX);
 
 /// What a drain puts on the queue for the handles (`Host::texture_send`),
 /// in the order queued.
@@ -536,12 +549,21 @@ unsafe impl Send for Op {}
 static OPS: Mutex<Vec<Op>> = Mutex::new(Vec::new());
 
 fn queue(ops: impl IntoIterator<Item = Op>) {
-    OPS.lock().unwrap_or_else(|e| e.into_inner()).extend(ops);
+    let mut queued = OPS.lock().unwrap_or_else(|e| e.into_inner());
+    queued.extend(ops);
+    if !queued.is_empty() {
+        HAS_OPS.store(true, std::sync::atomic::Ordering::Release);
+    }
 }
 
 /// What waits for the submission about to start, in order.
 pub(crate) fn take() -> Vec<Op> {
-    std::mem::take(&mut *OPS.lock().unwrap_or_else(|e| e.into_inner()))
+    if !HAS_OPS.load(std::sync::atomic::Ordering::Acquire) {
+        return Vec::new();
+    }
+    let mut queued = OPS.lock().unwrap_or_else(|e| e.into_inner());
+    HAS_OPS.store(false, std::sync::atomic::Ordering::Release);
+    std::mem::take(&mut *queued)
 }
 
 /// The record of `handle`, or the premise its use breaks: not of a
@@ -728,6 +750,10 @@ pub fn read_into(handle: u64, offset: u64, len: u64) -> *mut u8 {
     }
     add(READS, 1);
     add(READ_BYTES, len);
+    // Allocate and zero-fill the transient buffer outside the global `MIPS`
+    // mutex so multi-MB allocations never block submissions or other workers.
+    let memory = Memory::zeroed(len as usize);
+    let at = memory.at;
     with_mips(|m| {
         let mut check = None;
         let change = match mip_record(m, handle) {
@@ -779,8 +805,6 @@ pub fn read_into(handle: u64, offset: u64, len: u64) -> *mut u8 {
                 }
             }
         };
-        let memory = Memory::zeroed(len as usize);
-        let at = memory.at;
         m.buffers.insert(
             at as usize,
             Buffer { handle, change, offset, memory, landed: BTreeMap::new(), covered: 0, failed: false, check },
@@ -1342,8 +1366,6 @@ fn detile(
     for slice in slices {
         // (The title's slice in the layout as it is; the one slice of a
         // relocated one.)
-        // Whole reads already use the full layout. Borrow it instead of
-        // cloning its mip metadata once per array/cube slice.
         let relocated_layout;
         let (r, in_layout) = if whole {
             (layout, slice)
@@ -1474,13 +1496,17 @@ fn complete(store: &mut Store, handle: u64, r: &mut Record, c: Change) {
                 whole &= r.shown_whole;
                 let mut subresources = Vec::new();
                 let mut lacking = 0;
+                #[cfg(feature = "diagnostics")]
                 let mut bytes = 0;
                 for &level in &kept {
                     for slice in 0..slices {
                         match (subresource(old_shape, old, level, slice), subresource(&shape, &hosted, level, slice)) {
                             (Some(from), Some(to)) => {
                                 subresources.push((from, to));
-                                bytes += footprint(hosted.desc(), to).map_or(0, |f| f.3);
+                                #[cfg(feature = "diagnostics")]
+                                {
+                                    bytes += footprint(hosted.desc(), to).map_or(0, |f| f.3);
+                                }
                                 if let Some(&h) = r.shown_hashes.as_ref().and_then(|h| h.get(&(level, slice))) {
                                     hashes.insert((level, slice), h);
                                 }
@@ -1494,6 +1520,7 @@ fn complete(store: &mut Store, handle: u64, r: &mut Record, c: Change) {
                     premise(PLACE, || format!("handle {handle:#x}: {lacking} pieces of the levels it keeps are not in its texture"));
                 }
                 add(CARD_COPIES, subresources.len() as u64);
+                #[cfg(feature = "diagnostics")]
                 add(CARD_BYTES, bytes);
                 if !subresources.is_empty() {
                     ops.push(Op::Copy { from: old.clone(), into: hosted.clone(), subresources });
@@ -1533,6 +1560,9 @@ fn exchange(handle: u64, r: &Record, first: u32, shape: Arc<Shape>, hosted: Arc<
     let mut queued = OPS.lock().unwrap_or_else(|e| e.into_inner());
     crate::texevents::handle_shows(handle, r.key, first, shape, hosted);
     queued.extend(ops);
+    if !queued.is_empty() {
+        HAS_OPS.store(true, std::sync::atomic::Ordering::Release);
+    }
 }
 
 /// A plain image of a texture's level ([`cpu_image`]: level 0;
@@ -1600,6 +1630,8 @@ struct Store {
     going: VecDeque<(u64, u64, u64)>,
     /// The frame of the last look at the card's memory ([`Store::trim`]).
     looked: u64,
+    /// Evicted entries staged to be dropped after releasing `MIPS`.
+    evicted: Vec<Stored>,
 }
 
 impl Store {
@@ -1625,6 +1657,7 @@ impl Store {
         }
         if s.users == 0 {
             self.kept.remove(&s.since);
+            KEPT_COUNT.store(self.kept.len() as u64, Relaxed);
             self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
             add(FROM_KEPT, 1);
         } else {
@@ -1646,10 +1679,13 @@ impl Store {
                 return false;
             }
             self.kept.remove(&s.since);
+            KEPT_COUNT.store(self.kept.len() as u64, Relaxed);
             self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
             add(SUPERSEDED, 1);
         }
-        self.by_name.insert(name, Stored { hosted: hosted.clone(), key, users: 1, since: 0, bytes: 0, hashes });
+        if let Some(old) = self.by_name.insert(name, Stored { hosted: hosted.clone(), key, users: 1, since: 0, bytes: 0, hashes }) {
+            self.evicted.push(old);
+        }
         true
     }
 
@@ -1669,6 +1705,7 @@ impl Store {
         self.tick += 1;
         (s.since, s.bytes) = (self.tick, bytes);
         self.kept.insert(self.tick, name);
+        KEPT_COUNT.store(self.kept.len() as u64, Relaxed);
         self.kept_bytes += bytes;
         add(KEPT_ENTERED, 1);
         self.trim();
@@ -1689,6 +1726,7 @@ impl Store {
             return;
         }
         self.looked = frame;
+        TRIM_FRAME.store(frame, Relaxed);
         let Some(f) = crate::cardmem::figures() else {
             premise(KEPT_NO_BUDGET, || "the system reports no budget for the card's memory: nothing is kept".into());
             while self.drop_oldest(frame).is_some() {}
@@ -1696,14 +1734,13 @@ impl Store {
         };
         let finished = crate::host::finished();
         self.going.retain(|&(started, at, _)| finished < started || frame < at + GOING_FRAMES);
-        // `LARP_KEPT_MIPS_MB`: no more than that kept, whatever the heaps'
-        // free space says (it counts every pool's holes, which a texture of
-        // another size does not fit: #889).
-        if let Some(cap) = kept_cap() {
-            while self.kept_bytes > cap {
-                if self.drop_oldest(frame).is_none() {
-                    break;
-                }
+        // `LARP_KEPT_MIPS_MB` / `LARP_KEPT_MAX_MB`: no more than that kept, whatever the heaps'
+        // free space says (it counts every pool's holes, which a texture of another size does not
+        // fit: #889); without one, a cap on a card of 12 GB or less only ([`kept_limit`]).
+        let max_kept = kept_limit(f.target(), kept_limit_override());
+        while self.kept_bytes > max_kept {
+            if self.drop_oldest(frame).is_none() {
+                break;
             }
         }
         let going: u64 = self.going.iter().map(|g| g.2).sum();
@@ -1723,51 +1760,51 @@ impl Store {
     /// bytes, none with nothing kept.
     fn drop_oldest(&mut self, frame: u64) -> Option<u64> {
         let (_, name) = self.kept.pop_first()?;
+        KEPT_COUNT.store(self.kept.len() as u64, Relaxed);
         let s = self.by_name.remove(&name)?;
-        self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
-        self.going.push_back((crate::host::started(), frame, s.bytes));
+        let bytes = s.bytes;
+        self.kept_bytes = self.kept_bytes.saturating_sub(bytes);
+        self.going.push_back((crate::host::started(), frame, bytes));
         add(DROPPED, 1);
-        add(DROPPED_BYTES, s.bytes);
+        add(DROPPED_BYTES, bytes);
         crate::cardmem::add(crate::cardmem::KEPT_DROPPED, 1);
-        crate::cardmem::add(crate::cardmem::KEPT_DROPPED_BYTES, s.bytes);
-        Some(s.bytes)
+        crate::cardmem::add(crate::cardmem::KEPT_DROPPED_BYTES, bytes);
+        // Defer dropping `Stored` (and retiring `Arc<Hosted>`) until `MIPS` is unlocked.
+        self.evicted.push(s);
+        Some(bytes)
     }
 }
 
-/// `LARP_KEPT_MIPS_MB=<n>`: the most the store keeps, in MiB; not set (or
-/// not a number), as much as the card's budget leaves ([`Store::trim`]).
-fn kept_cap() -> Option<u64> {
-    static CAP: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
-    *CAP.get_or_init(|| {
-        let cap = parse_kept_cap(std::env::var("LARP_KEPT_MIPS_MB").ok().as_deref());
-        if let Some(bytes) = cap {
-            tracing::info!(mb = bytes >> 20, "kept mip levels: no more than this kept (LARP_KEPT_MIPS_MB)");
-        }
-        cap
-    })
-}
-
-fn parse_kept_cap(value: Option<&str>) -> Option<u64> {
-    let mb: u64 = value?.trim().parse().ok()?;
-    Some(mb.min(1 << 20) << 20)
+/// The most kept: the override where one is given; else, on a card whose
+/// budget is 12 GB or less, the community larp 1.2 cap that follows it
+/// (a 24th, 128 to 512 MiB; DelusionFix 1.6.0), where kept levels crowded
+/// out what the game streams; else as much as the budget leaves (the
+/// trim below). `LARP_KEPT_AUTO_CAP=0`: no automatic cap.
+fn kept_limit(target: u64, cap: Option<u64>) -> u64 {
+    static AUTO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let auto = *AUTO.get_or_init(|| std::env::var_os("LARP_KEPT_AUTO_CAP").is_none_or(|v| v != "0"));
+    cap.unwrap_or_else(|| if auto && target <= 12 << 30 { (target / 24).clamp(128 << 20, 512 << 20) } else { u64::MAX })
 }
 
 #[cfg(test)]
-mod kept_cap_tests {
-    use super::parse_kept_cap;
-
-    #[test]
-    fn the_cap_is_megabytes_and_unset_or_unreadable_is_no_cap() {
-        assert_eq!(parse_kept_cap(None), None);
-        assert_eq!(parse_kept_cap(Some("")), None);
-        assert_eq!(parse_kept_cap(Some("lots")), None);
-        assert_eq!(parse_kept_cap(Some("-1")), None);
-        assert_eq!(parse_kept_cap(Some(" 512 ")), Some(512 << 20));
-        assert_eq!(parse_kept_cap(Some("0")), Some(0));
-        // Never overflows.
-        assert_eq!(parse_kept_cap(Some("18446744073709551615")), Some(1 << 40));
-    }
+#[test]
+fn the_automatic_cap_is_for_smaller_cards_only() {
+    assert_eq!(kept_limit(8 << 30, None), (8u64 << 30) / 24);
+    assert_eq!(kept_limit(2 << 30, None), 128 << 20);
+    assert_eq!(kept_limit(22 << 30, None), u64::MAX);
+    assert_eq!(kept_limit(22 << 30, Some(1 << 30)), 1 << 30);
 }
+
+/// Preserve the existing override and also accept the community name.
+fn kept_limit_override() -> Option<u64> {
+    static LIMIT: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        ["LARP_KEPT_MAX_MB", "LARP_KEPT_MIPS_MB"].into_iter()
+            .find_map(|name| std::env::var(name).ok()?.trim().parse::<u64>().ok())
+            .map(|mb| mb.saturating_mul(1 << 20))
+    })
+}
+
 /// The bytes of the kept textures (`crate::hostmem`'s line), under the
 /// handles' lock.
 pub(crate) fn kept_bytes() -> u64 {
@@ -1777,6 +1814,9 @@ pub(crate) fn kept_bytes() -> u64 {
 /// The store's look at the card's memory once a submission
 /// (`Host::mips_send`).
 pub(crate) fn submission() {
+    if KEPT_COUNT.load(Relaxed) == 0 || TRIM_FRAME.load(Relaxed) == crate::frame::current() {
+        return;
+    }
     with_mips(|m| m.store.trim());
 }
 
@@ -1844,6 +1884,8 @@ pub struct Loaded {
     /// chunks are read before its place), and their size.
     pub memory: usize,
     pub size: u64,
+    /// Maximum prefix the title's CPU row reader can address for this width.
+    pub row_prefix_len: usize,
 }
 
 /// A loaded handle's own part of its record.
@@ -1856,6 +1898,9 @@ struct Loading {
     /// The layer's resource objects at the handle that live
     /// (`crate::resource` `at_handle`).
     objects: u32,
+    /// Original bytes, including tile padding that no GPU readback can supply.
+    /// Discarded when a resource object can start changing the texture.
+    row_prefix: Option<Arc<[u8]>>,
     /// Its upload while the drain has not sent it ([`sent`]): where
     /// [`level_image`] reads its levels; and whether the drain has sent its
     /// upload and exchange (its texture is in its resting state from then).
@@ -1897,6 +1942,14 @@ pub fn hand_out_loaded(l: &Loaded) -> u64 {
     let shape = crate::texevents::handle_shape(&key, 0);
     let hosted = shape.as_deref().and_then(Hosted::for_loaded);
     let texture = l.texture;
+    let bytes: &[u8] = if l.memory == 0 || l.size == 0 {
+        &[]
+    } else {
+        // SAFETY: the title's storage read filled this range before placement.
+        unsafe { std::slice::from_raw_parts(l.memory as *const u8, l.size as usize) }
+    };
+    let prefix_len = l.row_prefix_len.min(bytes.len());
+    let row_prefix = (prefix_len != 0).then(|| Arc::from(&bytes[..prefix_len]));
     let range = Range {
         kind: Kind::Whole,
         texinfo: l.texture,
@@ -1920,15 +1973,11 @@ pub fn hand_out_loaded(l: &Loaded) -> u64 {
         next_change: 0,
         cpu_slices: BTreeMap::new(),
         cpu_image: None,
-        loaded: Some(Box::new(Loading { field: false, told: false, objects: 0, unsent: None, sent: false })),
+        loaded: Some(Box::new(Loading { field: false, told: false, objects: 0, row_prefix, unsent: None, sent: false })),
     };
     let mut ops = Vec::new();
     match (&shape, &hosted) {
-        (Some(shape), Some(hosted)) if l.memory != 0 && l.size != 0 => {
-            // SAFETY: the texture's bytes, which the title's own constructor
-            // gave the card as its memory: committed and readable, written
-            // by the storage read before the place.
-            let bytes = unsafe { std::slice::from_raw_parts(l.memory as *const u8, l.size as usize) };
+        (Some(shape), Some(hosted)) if !bytes.is_empty() => {
             let mips = shape.layout().desc.mips;
             let d = detile(shape, hosted, (0, mips), 0, bytes, false, None, LOADED_BYTES, false);
             let layout = shape.layout();
@@ -1973,6 +2022,9 @@ pub fn hand_out_loaded(l: &Loaded) -> u64 {
             let mut queued = OPS.lock().unwrap_or_else(|e| e.into_inner());
             crate::texevents::handle_shows(handle, key, 0, shape.clone(), hosted.clone());
             queued.extend(ops);
+            if !queued.is_empty() {
+                HAS_OPS.store(true, std::sync::atomic::Ordering::Release);
+            }
         }
         handle
     });
@@ -2094,6 +2146,15 @@ pub(crate) fn object_asked(handle: u64, words: &[u32; 14], layout: u32) -> AtHan
     // so it lives meanwhile).
     match hosted.texture(crate::texevents::Maker::Slot) {
         Some(texture) => {
+            // The reference acquired above pins the record. Invalidate before
+            // publishing the object, even if it starts in a read-only layout.
+            with_mips(|m| {
+                if let Ok(r) = record(m, handle)
+                    && let Some(l) = r.loaded.as_mut()
+                {
+                    l.row_prefix = None;
+                }
+            });
             add(OBJECTS_MADE, 1);
             AtHandle::Loaded(texture.clone(), hosted.rest().0 as u32)
         }
@@ -2299,6 +2360,17 @@ pub fn level_image(handle: u64, level: u32) -> Option<CpuImage> {
     // SAFETY: the read-back buffer's bytes hold each footprint.
     let bytes = unsafe { tight(bytes.as_ptr(), &plan.parts, plan.rows, plan.row_bytes) };
     Some(plan.image(bytes))
+}
+
+/// Share the original row prefix if it covers the request (or the entire
+/// placement, for a short texture). A resource object permanently invalidates
+/// this snapshot even after its last Release. Readers keep their own reference.
+pub fn placed_row_prefix(handle: u64, len: usize) -> Option<Arc<[u8]>> {
+    with_mips(|m| {
+        let r = record(m, handle).ok()?;
+        let bytes = r.loaded.as_ref()?.row_prefix.as_ref()?;
+        (bytes.len() >= len.min(r.range.size as usize)).then(|| bytes.clone())
+    })
 }
 
 /// The first `len` bytes of loaded handle `handle`'s memory as the title
@@ -2580,6 +2652,7 @@ const READS: usize = 5;
 const READ_BYTES: usize = 6;
 const DETILED_BYTES: usize = 7;
 const CARD_COPIES: usize = 8;
+#[cfg(feature = "diagnostics")]
 const CARD_BYTES: usize = 9;
 const VIEWS: usize = 10;
 const VIEWS_DEVICE: usize = 11;
@@ -2742,5 +2815,18 @@ pub(crate) fn line(frames: f64) {
         let all: Vec<String> =
             wrong.iter().zip(PREMISE_NAMES).filter(|(n, _)| **n > 0).map(|(n, name)| format!("{name} {n}")).collect();
         tracing::warn!("mip handles: premises found wrong since the start (each said once): {}", all.join("; "));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kept_cap_tracks_the_budget_unless_explicitly_overridden() {
+        assert_eq!(kept_limit(0, None), 128 << 20);
+        assert_eq!(kept_limit(7680 << 20, None), 320 << 20);
+        assert_eq!(kept_limit(u64::MAX, None), 512 << 20);
+        assert_eq!(kept_limit(7680 << 20, Some(0)), 0);
     }
 }

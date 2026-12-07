@@ -289,7 +289,11 @@ pub struct Stream {
     frames: u32,
     channels: u32,
     status: Box<Status>,
-    convolution: Option<ConvolutionState>,
+    /// Its convolution's state; locked by each submission, so that two of
+    /// the title's threads submitting to the same stream run one after the
+    /// other, the ticket published in the same order (CNF's larp, as
+    /// DelusionFix 1.6.0 takes it). Streams do not wait for one another.
+    convolution: std::sync::Mutex<Option<ConvolutionState>>,
 }
 
 /// One block of work.
@@ -402,7 +406,7 @@ pub extern "system" fn XDspActivate(
             reserved: 0,
             result: S_OK,
         }),
-        convolution: ConvolutionState::from_desc(desc),
+        convolution: std::sync::Mutex::new(ConvolutionState::from_desc(desc)),
     });
     // SAFETY: checked non-null.
     unsafe {
@@ -436,8 +440,10 @@ pub extern "system" fn XDspSubmitCommand(
     }
     // SAFETY: a stream from `XDspActivate`, the title's command.
     let (stream, command) = unsafe { (&mut *stream, &*command) };
+    // One submission of the stream at a time, through its ticket's publication.
+    let mut convolution = stream.convolution.lock().unwrap_or_else(|e| e.into_inner());
     if !command.output.is_null() {
-        if let Some(conv) = stream.convolution.as_mut()
+        if let Some(conv) = convolution.as_mut()
             && !command.input.is_null()
             && convolve_on()
         {
@@ -471,6 +477,7 @@ pub extern "system" fn XDspSubmitCommand(
         // SAFETY: optional out parameter.
         unsafe { ticket.write(next) };
     }
+    drop(convolution);
     S_OK
 }
 

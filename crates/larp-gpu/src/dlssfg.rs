@@ -1203,12 +1203,28 @@ impl Presenting {
                 }
                 if !whole || (!amd_ui && !pictures.over.is_empty()) {
                     to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
-                    if !whole {
-                        crate::planes::record(host, list, &back, size, format, source, DXGI_FORMAT(pictures.made_for.2), false);
-                    }
-                    if !amd_ui {
-                        for (plane, viewed) in &pictures.over {
-                            crate::planes::record(host, list, &back, size, format, plane, *viewed, true);
+                    // The picture and one interface plane in one draw where it gives the same (`crate::planes`).
+                    let fused = if !whole && !amd_ui && let [(plane, viewed)] = &pictures.over[..] {
+                        crate::planes::record_composite(
+                            host,
+                            list,
+                            &back,
+                            size,
+                            format,
+                            (source, DXGI_FORMAT(pictures.made_for.2)),
+                            (plane, *viewed),
+                        )
+                    } else {
+                        false
+                    };
+                    if !fused {
+                        if !whole {
+                            crate::planes::record(host, list, &back, size, format, source, DXGI_FORMAT(pictures.made_for.2), false);
+                        }
+                        if !amd_ui {
+                            for (plane, viewed) in &pictures.over {
+                                crate::planes::record(host, list, &back, size, format, plane, *viewed, true);
+                            }
                         }
                     }
                 }

@@ -61,6 +61,13 @@ pub(crate) struct Pending {
     /// first and the last frame ([`note_dropped`]).
     #[cfg(feature = "diagnostics")]
     dropped: Mutex<Option<(u64, u64, u64)>>,
+    /// When a budgeted wait first dropped a draw or dispatch with this
+    /// pipeline ([`since_start_ms`]; `u64::MAX`: never). Within
+    /// [`drop_grace`] of it a draw goes on being dropped while the pipeline
+    /// is made; past it `ready` waits in full, so a one-time draw unknown to
+    /// [`Pending::lasting`] is not lost to the budget for good (DelusionFix
+    /// 1.6.0, its #335).
+    dropped_at: AtomicU64,
     /// The quad mask variant of this one's pipeline ([`Pending::quad_of`]),
     /// made with its graphics state.
     base: Option<Arc<Pending>>,
@@ -90,6 +97,7 @@ impl Pending {
             warmed: AtomicBool::new(false),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
+            dropped_at: AtomicU64::new(u64::MAX),
             base: None,
             first: AtomicBool::new(false),
             maker: AtomicUsize::new(0),
@@ -110,6 +118,7 @@ impl Pending {
             warmed: AtomicBool::new(false),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
+            dropped_at: AtomicU64::new(u64::MAX),
             base: Some(base.clone()),
             first: AtomicBool::new(false),
             maker: AtomicUsize::new(0),
@@ -588,11 +597,23 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
         }
         // (`LARP_CULL_FIRST`) The culling chain waits however long, the title's watchdog fed or not.
         let full = waits_for_all() || cull;
-        if !full
+        if !full && !p.lasting() && p.base.is_some() && pipeline_wait_budget().is_some() {
+            // A quad mask variant falls back to its base pipeline, made
+            // already (`crate::draw`): not even the budgeted wait.
+            let _ = p.dropped_at.compare_exchange(u64::MAX, since_start_ms(), Ordering::Relaxed, Ordering::Relaxed);
+        } else if !full
             && !p.lasting()
+            && in_drop_grace(p.dropped_at.load(Ordering::Relaxed), since_start_ms(), drop_grace())
             && let Some(budget) = pipeline_wait_budget()
         {
             wait_budgeted(p, frame, budget);
+            if p.made.get().is_none() {
+                // This pipeline has lost a draw to the budget: draws with it
+                // go on being dropped while it is made, for the grace at
+                // most; then they wait in full (below), so an unknown
+                // one-time draw is not lost for good.
+                let _ = p.dropped_at.compare_exchange(u64::MAX, since_start_ms(), Ordering::Relaxed, Ordering::Relaxed);
+            }
         } else if full {
             wait_for(p, frame);
         } else {
@@ -603,6 +624,36 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
         }
     }
     p.made.get()?.as_ref()
+}
+
+/// Milliseconds since the first ask for the time ([`Pending::dropped_at`]).
+fn since_start_ms() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+/// Whether a draw with a pipeline first budget-dropped at `dropped_at`
+/// (`u64::MAX`: never) may still be budget-dropped at `now`.
+fn in_drop_grace(dropped_at: u64, now: u64, grace: u64) -> bool {
+    dropped_at == u64::MAX || now.saturating_sub(dropped_at) < grace
+}
+
+/// How long after a pipeline's first budget-dropped draw its draws go on
+/// being dropped while it is made (`LARP_PIPELINE_DROP_GRACE_MS`, 2500 by
+/// default; 0: none, the next ask waits in full).
+fn drop_grace() -> u64 {
+    static GRACE: OnceLock<u64> = OnceLock::new();
+    *GRACE.get_or_init(|| {
+        let grace = std::env::var("LARP_PIPELINE_DROP_GRACE_MS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(2500);
+        if pipeline_wait_budget().is_some() {
+            tracing::info!(
+                grace_ms = grace,
+                "pipelines: draws with a pipeline still being made go on being dropped for this long after its first \
+                 (LARP_PIPELINE_DROP_GRACE_MS), then wait for it"
+            );
+        }
+        grace
+    })
 }
 
 fn parse_wait_budget(raw: Option<&str>) -> Option<Duration> {
@@ -2056,6 +2107,8 @@ mod tests {
             container: Vec::new(),
             translated: OnceLock::new(),
             quad: OnceLock::new(),
+            cull: false,
+            composite: false,
         });
         Arc::new(Pending::new(vec![shader], None))
     }

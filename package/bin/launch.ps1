@@ -59,6 +59,11 @@ $spec = [ordered]@{
     ds_lightbar     = @('game', '^(game|off|red|amber|magenta|white|#?[0-9a-fA-F]{6})$', 'game, off, a colour name or RRGGBB')
     guards          = @('on', '^(on|off)$', 'on or off')
     first_draw      = @('off', '^(on|off)$', 'on or off')
+    lumasharpen     = @('off', '^(off|[0-2](\.[0-9]+)?|3)$', 'off or a strength from 0 to 3')
+    vibrance        = @('off', '^(off|-?(0(\.[0-9]+)?|1))$', 'off or a number from -1 to 1')
+    kept_auto_cap   = @('on', '^(on|off)$', 'on or off')
+    audio_priority  = @('on', '^(on|off)$', 'on or off')
+    plane_composite = @('on', '^(on|off)$', 'on or off')
     memory_saver    = @('on', '^(on|off)$', 'on or off')
     rt_narrow_barriers = @('on', '^(on|off)$', 'on or off')
     interp_f16_fix  = @('on', '^(on|off)$', 'on or off')
@@ -238,6 +243,12 @@ if ($opt['ds_lightbar'] -ne 'game') { $env:LARP_DS_LIGHTBAR = $opt['ds_lightbar'
 if ($opt['guards'] -eq 'off') { $env:LARP_DEFAULTS = 'off' }
 # larp-dilih 1.2.3 (GIMZZY): pipelines made at once in play; memory saver and write-combined keep.
 if ($opt['first_draw'] -eq 'on') { $env:LARP_FIRST_DRAW = '1' }
+# DelusionFix 1.6.0: picture pass, small-card texture cap, audio decoder, one-draw present.
+if ($opt['lumasharpen'] -ne 'off') { $env:LARP_LUMASHARPEN = $opt['lumasharpen'] }
+if ($opt['vibrance'] -ne 'off') { $env:LARP_VIBRANCE = $opt['vibrance'] }
+if ($opt['kept_auto_cap'] -eq 'off') { $env:LARP_KEPT_AUTO_CAP = '0' }
+if ($opt['audio_priority'] -eq 'off') { $env:LARP_AUDIO_PRIORITY = '0' }
+if ($opt['plane_composite'] -eq 'off') { $env:LARP_PLANE_COMPOSITE = '0' }
 if ($opt['memory_saver'] -eq 'off') { $env:LARP_MEMORY_SAVER = 'off'; $env:LARP_WC_KEEP = '0' }
 # Switches for an A/B on a picture problem.
 if ($opt['rt_narrow_barriers'] -eq 'off') { $env:LARP_RT_NARROW_BARRIERS = '0' }
