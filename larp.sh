@@ -66,6 +66,7 @@ load_conf() {
     # shellcheck disable=SC1090
     source "$conf_file"
     set +a
+    [ -n "${GAME:-}" ] && GAME="$(normalize_path "$GAME")"
   fi
 }
 
@@ -394,7 +395,7 @@ run_doctor() {
       echo "  System ICDs:   none (install 'vulkan-radeon' on Arch, 'mesa-vulkan-drivers' on Debian/Ubuntu/Fedora, or 'hardware.graphics.enable = true' on NixOS)"
     fi
     if command -v vulkaninfo >/dev/null 2>&1; then
-      VK_DRIVER_FILES="" vulkaninfo --summary 2>/dev/null | grep -E 'deviceName|driverInfo|driverName' | sed 's/^/  /' || true
+      env -u VK_DRIVER_FILES vulkaninfo --summary 2>/dev/null | grep -E 'deviceName|driverInfo|driverName' | sed 's/^/  /' || true
     else
       echo "  vulkaninfo:    not installed (optional — install 'vulkan-tools' to inspect GPU/Mesa version)"
     fi
