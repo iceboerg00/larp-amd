@@ -1867,6 +1867,10 @@ fn create() -> windows::core::Result<Host> {
         }
         // The high-performance adapter with enhanced barriers (#852).
         let device = create_host_device()?;
+        // Before Streamline, built-in passes or the title's pipelines make
+        // static samplers: the title's first, in a fixed order, on NVIDIA
+        // (`crate::pipeline::samplers`; DelusionFix 1.5.2).
+        crate::pipeline::samplers::prime(&device);
         // NVIDIA Streamline, where its files are (ported from larp-dilih):
         // before any swap chain is made.
         crate::streamline::init(&device);

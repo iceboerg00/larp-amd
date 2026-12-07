@@ -700,6 +700,9 @@ impl HostPipeline {
         // signature is made.
         let mut ranges: Vec<Box<D3D12_DESCRIPTOR_RANGE1>> = Vec::new();
         let mut samplers = Vec::new();
+        // The places of the static samplers in the driver's table (`super::samplers`), for blob names.
+        let mut sampler_places = Vec::new();
+        let mut samplers_unordered = false;
         let mut bound = Vec::new();
         for &(shader, visibility, quad) in &stages {
             let translated = translation(shader, quad)?;
@@ -808,6 +811,10 @@ impl HostPipeline {
                     });
                 }
             }
+            match super::samplers::places(&t.static_samplers) {
+                Some(places) => sampler_places.extend(places),
+                None => samplers_unordered = true,
+            }
             for (n, s) in t.static_samplers.iter().enumerate() {
                 samplers.push(D3D12_STATIC_SAMPLER_DESC {
                     Filter: D3D12_FILTER(s.filter as i32),
@@ -827,13 +834,23 @@ impl HostPipeline {
             }
             bound.push(stage);
         }
-        let (root, root_blob) = match root_signature(&host.device, &params, &samplers, compute.is_some()) {
+        let (root, mut root_blob) = match root_signature(&host.device, &params, &samplers, compute.is_some()) {
             Ok(root) => root,
             Err(e) => {
                 tracing::warn!(error = %e, ?shaders, "host root signature: refused");
                 return None;
             }
         };
+        // From here the serialized root only names blobs; the driver has the
+        // root signature as it was. With a sampler outside the fixed order its
+        // place differs run to run: a name of this run alone, never read again.
+        root_blob.extend(sampler_places);
+        if samplers_unordered {
+            static RUN: std::sync::OnceLock<u128> = std::sync::OnceLock::new();
+            let run = RUN.get_or_init(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+            root_blob.extend(b"unordered samplers, run ");
+            root_blob.extend(run.to_le_bytes());
+        }
         let code = |i: usize| {
             stages.get(i).and_then(|&(s, _, quad)| translation(s, quad)).map_or(
                 D3D12_SHADER_BYTECODE::default(),

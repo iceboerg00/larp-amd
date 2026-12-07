@@ -30,6 +30,11 @@
     // Each host wave on its own gives the upper four rows of the tile their own box, tested
     // by lanes 32-63 against entries 32-63 only, and two paths through one tile.
     (0x0a5ecfee6b79e13b, Rule::WaveWide),
+    // CS_GenerateShadowMasks and _Raytraced: the same wave-wide tile list
+    // and first-lane atomics as the hair-only variant, at other offsets
+    // (larpcity/larp#1691, by way of DelusionFix 1.5.2 and CNF's larp).
+    (0xbc76_c37f_9fa3_672b, Rule::WaveWide),
+    (0x12b0_005a_30bc_18a9, Rule::WaveWide),
     // The deferred lighting pass that writes the lit picture (1920 x 1088 RGBA16F, 240 x 136 groups of
     // 8 x 8: one console wave a tile). Found from a frame capture (affluentlizard): without a rule, the
     // picture had flat 8 x 4-pixel blocks (one host wave of 32 lanes, half the tile) left unlit in
@@ -112,6 +117,17 @@
     // halves' words where every thread stands. The other first-lane reads in the loops are of
     // values made of scalars (0x205c, 0x2078, 0x2114, 0x2154, 0x226c and the second copy's).
     (0xb795_3a05_b189_dfc1, Rule::WaveWideMade),
+    // CS_DeferredFallback_Fallback, _BVH and _Voxels: each 8 x 8 tile walks
+    // the OR of both halves' probe-cell masks and blends every named probe
+    // (larpcity/larp#1691, by way of DelusionFix 1.5.2 and CNF's larp).
+    (0x40bc_5fd0_52ac_fdf4, Rule::WaveWideMade),
+    (0xf8f7_1293_0c60_6707, Rule::WaveWideMade),
+    (0x294e_7cdd_91eb_d1f1, Rule::WaveWideMade),
+    // CS_Gather and _Reference share the wave's word and cell ORs for
+    // irradiance binning; CS_ResolveVBuffer_Voxels also walks two probe masks.
+    (0xb271_1644_ca55_66cc, Rule::WaveWide),
+    (0x0903_8027_4598_5664, Rule::WaveWide),
+    (0xa893_b565_f109_94b2, Rule::WaveWide),
     // CS_ClusterLightsWorldSpace (4 x 4 x 4). The wave is used as 64 workers: lane n tests
     // light base + n against the bounds of the group's 4 x 4 x 4 block, built from the first
     // lane's position (0x181c-0x1824, 0x237c-0x2384); the lanes' answers are read as one
@@ -122,6 +138,8 @@
     // holds it. The block's extents (0x100, 0x258, 0x3a8, 0x18a8, 0x2408) and each light's
     // record (0x1af8-0x1f70, 0x2658-0x2ad0) are made of scalars.
     (0xd3e5_b737_ea7c_c150, Rule::WaveWideMade),
+    // CS_ClusterLightsWorldSpaceIntensityBased has the same instructions (#1691).
+    (0x55d2_bce9_1ec9_abcc, Rule::WaveWideMade),
     // CS_IrradianceCache_Shade (64 x 1 x 1: one console wave per group, one lane per texel of
     // a probe's 8 x 8 map). Offsets are this program's.
     // - Volume loops (wave OR at 0xa668, 0xb410, 0xded8, 0xec08, 0x11b80, 0x12880; each inside

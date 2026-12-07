@@ -26,6 +26,7 @@ Sources of every port: `CREDITS.md`.
 - `tools/package.ps1`, `tools/make-runtime-zip.ps1`, `package/runtime.sha256` and the GitHub Actions build.
 
 ### Fixed
+- Blocky shadows and dark skin after a restart on NVIDIA: static samplers made in one fixed order and part of each cached pipeline's name (DelusionFix 1.5.2; one pipeline rebuild). Square reflections on NVIDIA: larpcity #1691's wave32 lighting and reflection rules; the game's TAA kept under DLSS/FSR for their camera jitter (`LARP_BYPASS_GAME_TAA=1` turns it off).
 - Long frames from buffer copies made at the draw: made ahead by a worker when the title writes the view (`LARP_BUFFER_AHEAD`, on; after a public larp smoothness patch). On processors without the console's AMD-only instructions (Intel), the busiest ones are replaced on first fault instead of emulated 25,000+ times a second (CNF's larp, after larp-dilih).
 - Blocky smoke, fire and blood: `v_interp_p2_f16` obeys omod, clamp and the high-half write (Gimzzy). Shaders translate again once.
 - Ray-traced local shadows above Low drawn as hard 8 x 8 blocks (indoor and night lights): the title's shadow atlas

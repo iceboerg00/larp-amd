@@ -153,18 +153,17 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 /// hook reads while none does.
 static QUEUED: AtomicBool = AtomicBool::new(false);
 
-/// Opt-in (`LARP_KEEP_GAME_TAA=1`) to keep the title's own TAA pass enabled
-/// when DLSS, FSR, or DittoSR is active instead of bypassing it.
+/// Whether the title's own TAA pass stays on while DLSS, FSR or DittoSR upscales: yes by
+/// default, as DelusionFix 1.5.2 keeps it with the wave32 lighting and reflection rules of
+/// larpcity/larp#1691 (the title's TAA gives the camera jitter the upscalers need);
+/// `LARP_BYPASS_GAME_TAA=1` (or the older `LARP_KEEP_GAME_TAA=0`) turns it off under them,
+/// as before. A value of `taa` in the settings wins either way.
 fn keep_game_taa() -> bool {
     static KEEP: OnceLock<bool> = OnceLock::new();
     *KEEP.get_or_init(|| {
-        std::env::var("LARP_KEEP_GAME_TAA").is_ok_and(|v| {
-            let trimmed = v.trim();
-            trimmed == "1"
-                || trimmed.eq_ignore_ascii_case("true")
-                || trimmed.eq_ignore_ascii_case("on")
-                || trimmed.eq_ignore_ascii_case("yes")
-        })
+        let yes = |v: &str| ["1", "true", "on", "yes"].iter().any(|w| v.trim().eq_ignore_ascii_case(w));
+        let no = |v: &str| ["0", "false", "off", "no"].iter().any(|w| v.trim().eq_ignore_ascii_case(w));
+        !(std::env::var("LARP_BYPASS_GAME_TAA").is_ok_and(|v| yes(&v)) || std::env::var("LARP_KEEP_GAME_TAA").is_ok_and(|v| no(&v)))
     })
 }
 

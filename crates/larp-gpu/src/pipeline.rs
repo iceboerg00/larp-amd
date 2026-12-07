@@ -958,6 +958,7 @@ mod blobs;
 mod created;
 pub(crate) mod host;
 mod make;
+mod samplers;
 /// `larp precompile` (ported from larp-dilih).
 pub mod precompile;
 
