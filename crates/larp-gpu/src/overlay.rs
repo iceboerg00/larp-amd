@@ -472,12 +472,14 @@ fn half(v: f32) -> u16 {
 /// Writes `picture` into `to`, rows `pitch` bytes apart, as `texel`s.
 /// The colours are display values: stored as they are in the eight- and
 /// ten-bit formats (which the title's frame fills with display values),
-/// made linear for the float one.
+/// made linear for the float one, and PQ at paper white in ten bits on an
+/// HDR10 output (larp-dilih 1.2.2: the F10/F9 panels showed white at 10,000 nits).
 ///
 /// # Safety
 /// `to` must be writable for `pitch * picture.height` bytes, and `pitch`
 /// at least `picture.width * texel.bytes()`.
 pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch: usize) {
+    let pq = (matches!(texel, Texel::Rgb10a2) && crate::hdr::hdr_active()).then(crate::hdr::paper_white);
     let linear = |v: u8| {
         let c = f32::from(v) / 255.0;
         if c <= 0.04045 {
@@ -504,7 +506,10 @@ pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch:
                         .write_unaligned([b, g, r, 255]),
                     Texel::Rgb10a2 => {
                         let ten = |v: u8| u32::from(v) * 1023 / 255;
-                        let v = ten(r) | ten(g) << 10 | ten(b) << 20 | 3 << 30;
+                        let v = match pq {
+                            Some(white) => crate::hdr::pq_word([r, g, b], white),
+                            None => ten(r) | ten(g) << 10 | ten(b) << 20 | 3 << 30,
+                        };
                         out.add(4 * x).cast::<u32>().write_unaligned(v);
                     }
                     Texel::Rgba16f => {

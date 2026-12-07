@@ -86,7 +86,7 @@ The base is larp-amd 4.5. Everything below is added to it.
 ### DLSS 5 and HDR (Picture tab)
 - **DLSS 5 3D-Guided Neural Rendering** (experimental). NVIDIA's DLSS-NR model runs on the upscaled picture after DLSS and re-lights and re-shades it, the way RTX Remix 1.6 uses it. You supply the model (`nvngx_dlssnr.dll` from RTX Remix 1.6, or the FP16 build for older RTX cards) with *Add DLSS 5 model* on the Setup tab. Its strength, look and network size are set on the Picture tab. It needs DLSS or DLAA as the upscaler.
 - **DLSS model preset:** J, K, L or M.
-- **HDR10 output:** a launcher option (it was only an environment switch before). With it on, and Windows' HDR on, the game offers its own HDR mode and HDR menu. Menu/HUD brightness and the peak brightness are set in the launcher.
+- **HDR10 output:** a launcher option (it was only an environment switch before), with larp-dilih 1.2.2's HDR fixes: HDR now comes on with the ultrawide sizes, the HUD's edges are no longer too bright, frame generation treats the HDR picture as HDR, larp's panels sit at paper white, and an HDR monitor is found even when it is not the first. With it on, and Windows' HDR on, the game offers its own HDR mode and HDR menu. Menu/HUD brightness and the peak brightness are set in the launcher.
 
 ### Performance
 - **Precompile:** shaders from earlier runs are built before the game starts, only when something has changed.

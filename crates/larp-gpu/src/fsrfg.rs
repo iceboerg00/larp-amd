@@ -60,6 +60,7 @@ const HEADERS_VERSION: u32 = (4 << 22) | 2;
 /// `FfxApiBackbufferTransferFunction`.
 const TRANSFER_SRGB: u32 = 0;
 const TRANSFER_SCRGB: u32 = 2;
+const TRANSFER_PQ: u32 = 1;
 
 /// `ffxCreateContextDescFrameGeneration`.
 #[repr(C)]
@@ -211,8 +212,14 @@ pub(crate) fn flags(depth_inverted: bool, vectors_jittered: bool, vectors_at_out
 /// The swap chain's colour space is left at DXGI's default, which for a
 /// half-float picture is linear scRGB: the one picture format of ours that
 /// is high dynamic range.
+/// Under an HDR10 output a ten-bit picture is PQ over BT.2020 (larp-dilih
+/// 1.2.2: frame generation took it for SDR).
 fn hdr(picture: DXGI_FORMAT) -> bool {
-    picture == DXGI_FORMAT_R16G16B16A16_FLOAT
+    picture == DXGI_FORMAT_R16G16B16A16_FLOAT || pq(picture)
+}
+
+fn pq(picture: DXGI_FORMAT) -> bool {
+    picture == windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R10G10B10A2_UNORM && crate::hdr::hdr_active()
 }
 
 /// `ffxCreateContextDescFrameGenerationSwapChainWrapDX12`.
@@ -706,8 +713,8 @@ impl Context {
             reset: f.reset,
             // scRGB's 1.0 is 80 nits: a range of 0 to 80 leaves its values
             // as they are in the runtime's linear colour.
-            transfer: if hdr { TRANSFER_SCRGB } else { TRANSFER_SRGB },
-            luminance: if hdr { [0.0, 80.0] } else { [0.0, 0.0] },
+            transfer: if pq(f.format) { TRANSFER_PQ } else if hdr { TRANSFER_SCRGB } else { TRANSFER_SRGB },
+            luminance: if pq(f.format) { [0.0, 10000.0] } else if hdr { [0.0, 80.0] } else { [0.0, 0.0] },
             rect,
             frame,
         };

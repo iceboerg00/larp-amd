@@ -1361,7 +1361,17 @@ fn evaluate(list: &ID3D12GraphicsCommandList, e: &Evaluation, index: u32) -> u32
     map.set_f32(c"DLSSG.CameraFar", view.far);
     map.set_f32(c"DLSSG.CameraFOV", view.fov);
     map.set_f32(c"DLSSG.CameraAspectRatio", view.aspect);
-    map.set_u32(c"DLSSG.ColorBuffersHDR", u32::from(e.pictures.made_for.2 == DXGI_FORMAT_R16G16B16A16_FLOAT.0));
+    // A ten-bit picture is HDR10 (PQ) while the output is in HDR (larp-dilih 1.2.2: frame
+    // generation took it for SDR).
+    let made_for = e.pictures.made_for.2;
+    map.set_u32(
+        c"DLSSG.ColorBuffersHDR",
+        u32::from(
+            made_for == DXGI_FORMAT_R16G16B16A16_FLOAT.0
+                || (made_for == windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R10G10B10A2_UNORM.0
+                    && crate::hdr::hdr_active()),
+        ),
+    );
     map.set_u32(c"DLSSG.DepthInverted", u32::from(inputs.depth_inverted));
     map.set_u32(c"DLSSG.CameraMotionIncluded", 1);
     map.set_u32(c"DLSSG.Reset", u32::from(e.reset && index == 1));
