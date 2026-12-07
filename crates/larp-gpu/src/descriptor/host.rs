@@ -2271,16 +2271,10 @@ pub(crate) fn buffer_range(view: &View) -> Option<(u64, u64)> {
 /// [`make`] finds the host copy by. [`buffer_range`] is the part of it the
 /// view reads.
 /// The title range a buffer view's host copy is found by (`crate::bufahead`):
-/// the whole buffer, as [`make`] asks for it; none for a buffer resource with a
-/// host resource of its own (no copy is made for it).
+/// the whole buffer, as [`make`] asks for it.
 fn ahead_range(view: &View) -> Option<(u64, u64)> {
     match view {
         &View::Constant(address, size) => Some((address, u64::from(size))),
-        View::Shader(r, Some(_)) | View::Unordered(r, _, Some(_))
-            if crate::resource::host_made(*r as crate::object::This).is_some() =>
-        {
-            None
-        }
         _ => buffer_extent(view),
     }
 }
