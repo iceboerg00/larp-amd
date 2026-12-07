@@ -189,13 +189,20 @@ fn effective_block_value(
 /// shadows run at Medium at least: their Low gives blocky tiles (`LARP_RT_SUN_FLOOR=0` allows
 /// it). Soft shadows left at default run at Low: above it the soft-shadow pass leaves 16 x 16
 /// blocky tiles on lit floors, walls and people that grow over a session; a value the player
-/// picks (F10) is kept.
+/// picks (F10) is kept. Sync interval left at default is 1 with variable refresh.
 fn floor(key: &str, written: Option<f64>, title: Option<f64>) -> Option<f64> {
     const RT_SUN_SHADOWS_MIN: f64 = 1.0;
     static SUN_FLOOR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let sun_floor = *SUN_FLOOR.get_or_init(|| std::env::var("LARP_RT_SUN_FLOOR").map_or(true, |v| v.trim() != "0"));
     if sun_floor && key == "rt_directional_shadows" && written.or(title).is_some_and(|v| v < RT_SUN_SHADOWS_MIN) {
         return Some(RT_SUN_SHADOWS_MIN);
+    }
+    // Sync interval left at default: 1 where the screen has variable refresh. The title's 2 is
+    // the console's 30 at 60 Hz, half the refresh: the layer presents without waiting for the
+    // refresh there (its frame cap keeps the screen in range), so 1 only stops the title
+    // halving its own rate. A value the player picks (F10) is kept.
+    if key == "sync_interval" && written.is_none() && title.is_some_and(|v| v > 1.0) && larp_gpu::variable_refresh() {
+        return Some(1.0);
     }
     const SOFT_SHADOWS_DEFAULT: f64 = 0.0;
     if key == "shadow_soft_shadows" && written.is_none() && title.is_some_and(|v| v > SOFT_SHADOWS_DEFAULT) {

@@ -12730,6 +12730,37 @@ const BUFFERS: u32 = 2;
 static TEARING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static OVERSIZED_SWAPCHAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Whether presents can go out with tearing allowed, so that a screen of
+/// variable refresh (G-SYNC, FreeSync) follows each frame: the system says
+/// it can (`DXGI_FEATURE_PRESENT_ALLOW_TEARING`, which Windows reports where
+/// variable refresh can run) and `LARP_NO_TEARING` does not turn it off.
+/// Asked once, before any swap chain is made.
+pub fn variable_refresh() -> bool {
+    static VRR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *VRR.get_or_init(|| {
+        let off = std::env::var("LARP_NO_TEARING")
+            .ok()
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"));
+        if off {
+            return false;
+        }
+        let mut tearing = windows::core::BOOL(0);
+        // SAFETY: a factory of our own, asked about one feature into a BOOL of the size named.
+        let asked = unsafe {
+            CreateDXGIFactory2::<IDXGIFactory5>(DXGI_CREATE_FACTORY_FLAGS(0)).and_then(|f| {
+                f.CheckFeatureSupport(
+                    DXGI_FEATURE_PRESENT_ALLOW_TEARING,
+                    std::ptr::from_mut(&mut tearing).cast(),
+                    std::mem::size_of::<windows::core::BOOL>() as u32,
+                )
+            })
+        };
+        let on = asked.is_ok() && tearing.as_bool();
+        tracing::info!(on, "variable refresh: presents with tearing allowed are offered (G-SYNC/FreeSync can follow each frame)");
+        on
+    })
+}
+
 /// The swap chain's flags, at its making and at every resize (which must
 /// name them again).
 fn swap_chain_flags() -> DXGI_SWAP_CHAIN_FLAG {

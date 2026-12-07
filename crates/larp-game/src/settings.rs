@@ -637,7 +637,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "sync_interval",
         page: Page::Picture,
         label: "Sync interval",
-        about: "Display refreshes a frame; it sets the frame rate only while the frame-rate cap is 0.",
+        about: "Display refreshes a frame; it sets the frame rate only while the frame-rate cap is 0. Default: 1 where the screen has variable refresh (G-SYNC/FreeSync), else the title's 2 (half the refresh).",
         // video.vSync: frame_settings_target_fps.
         target: field(0x664, Kind::U32),
         choices: &[c("1", 1.0), c("2", 2.0), c("3", 3.0), c("4", 4.0)],
