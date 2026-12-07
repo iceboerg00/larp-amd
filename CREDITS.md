@@ -15,7 +15,7 @@ otherwise below; each port keeps its source in the commit message or in a commen
 
 | Source | What came from it |
 |---|---|
-| **Gimzzy** larp 2.0.0 | Mouse and keyboard (1:1 look and aim, the menu pointer, map drag, F2), the vehicle camera's auto-centre, the ultrawide output sizes. |
+| **Gimzzy** larp 2.0.0 | Mouse and keyboard (1:1 look and aim, the menu pointer, map drag, F2), the vehicle camera's auto-centre, the ultrawide output sizes; `v_interp_p2_f16` obeying omod, clamp and the high-half write (blocky smoke, fire and blood). |
 | **Darner** ([tyr0nsur/Darner](https://github.com/tyr0nsur/Darner), GPL-3.0) | The `bindings.ini` format; through larp-dilih 1.2.2 the HDR display pick and `pq_encode` / `pq_word` (after Darner's `host/hdr.rs`, d416116ad; Broadside-RT 0c5888c9d; trustno1-coder 45faf75ff, #129). |
 | **larp-dilih** (DropItLikeItsHot, 1.1, 1.2 and 1.2.2) | Background pipeline building with the visible ones first, `larp precompile`, the culling chain waited for (`DILIH_CULL_FIRST`), thread pools by the CPU's cores, the Ray Reconstruction / DLAA work; the stall guard of the empty-wave loops and the 32-lane translation of the material classification programs (the black materials on NVIDIA); the ray-traced sun shadow floor (Medium) and soft shadows at Low by default; the HDR fixes listed below. |
 | **Bruno Magalhães** (brunofgmag), gamingwithhomie/larp PR #432 (4f98d8ec0, from 077f9da), via larp-dilih 1.2.2 | The tiled cascade shadow programs translated whole on 32-lane hosts (`STRIPPED_GONE`, `LOOPS_OPEN`, the far-jump early-out, `unspill`): blocky shadow tiles on NVIDIA. |
