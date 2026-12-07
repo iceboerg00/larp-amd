@@ -199,7 +199,11 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
 fn take_delta(block: usize) -> (i32, i32) {
     let now = now_us();
     let last = LAST_LOOK_US.swap(now, Ordering::Relaxed);
-    if !CAPTURED.load(Ordering::Relaxed) || radial_wheel_active() || now.saturating_sub(last) > STALE_US {
+    if !CAPTURED.load(Ordering::Relaxed)
+        || radial_wheel_active()
+        || STICK_MODE.load(Ordering::Relaxed)
+        || now.saturating_sub(last) > STALE_US
+    {
         RAW_DX.store(0, Ordering::Relaxed);
         RAW_DY.store(0, Ordering::Relaxed);
         return (0, 0);
@@ -213,6 +217,17 @@ fn take_delta(block: usize) -> (i32, i32) {
     let dy = RAW_DY.swap(0, Ordering::AcqRel);
     *latch = (block, now, dx, dy);
     (dx, dy)
+}
+
+/// The mouse is a stick for now (`StickMouse` held, `gameinput::mnk`): the look takes no counts.
+static STICK_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sets [`STICK_MODE`]; its counts gathered meanwhile are dropped when it ends.
+pub fn set_stick_mode(on: bool) {
+    if STICK_MODE.swap(on, Ordering::Relaxed) && !on {
+        RAW_DX.store(0, Ordering::Relaxed);
+        RAW_DY.store(0, Ordering::Relaxed);
+    }
 }
 
 /// Whether the mouse is captured for the look now.

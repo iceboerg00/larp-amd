@@ -206,6 +206,12 @@ struct Bindings {
     /// Keys that sprint: the left stick clicked as the player starts moving with one held.
     sprint: Vec<u8>,
     sprint_mode: SprintMode,
+    /// Keys that, while held, make the mouse a stick (`StickMouse`): for the title's stick
+    /// gestures (hot-wiring and hijacking a car turn both sticks in circles), which the 1:1
+    /// look cannot give. The mouse is then the right stick, and the left stick too
+    /// (`StickMouseBoth`, on) while no move key is held.
+    stick_mouse: Vec<u8>,
+    stick_both: bool,
     aim: AimSettings,
     /// `VehicleKeys` (1, or 0 for the bindings as they are everywhere): in
     /// the driver's seat the move keys are the throttle and brake and the
@@ -253,6 +259,8 @@ fn parse(file: &str) -> Result<Bindings, String> {
         sensitivity: 0.045,
         sprint: Vec::new(),
         sprint_mode: SprintMode::default(),
+        stick_mouse: Vec::new(),
+        stick_both: true,
         aim: AimSettings::default(),
         vehicle_keys: true,
     };
@@ -287,6 +295,10 @@ fn parse(file: &str) -> Result<Bindings, String> {
             b.sprint_mode = SprintMode::parse(input).ok_or_else(err)?;
             continue;
         }
+        if out.eq_ignore_ascii_case("StickMouseBoth") {
+            b.stick_both = flag(input).ok_or_else(err)?;
+            continue;
+        }
         if out.eq_ignore_ascii_case("VehicleKeys") {
             b.vehicle_keys = flag(input).ok_or_else(err)?;
             continue;
@@ -296,6 +308,10 @@ fn parse(file: &str) -> Result<Bindings, String> {
             continue;
         }
         let keys = input.split(',').map(|k| key(k).ok_or_else(err)).collect::<Result<Vec<_>, _>>()?;
+        if out.eq_ignore_ascii_case("StickMouse") {
+            b.stick_mouse.extend(keys);
+            continue;
+        }
         if out.eq_ignore_ascii_case("Sprint") {
             b.sprint.extend(keys);
         } else if let Some((_, bit)) = BUTTONS.iter().find(|(name, _)| name.eq_ignore_ascii_case(out)) {
@@ -456,7 +472,18 @@ pub(super) fn sample(keys: &[KeyState]) -> Option<PadState> {
     // cursor is free, and on the weapon wheel the mouse is the stick.
     let native = !free && crate::mouselook::installed() && crate::mouselook::menu_or_paused().is_none();
     crate::mouselook::set_captured(hwnd, native);
-    let native = native && !crate::mouselook::radial_wheel_active();
+    // `StickMouse` held: the mouse is a stick, as on the weapon wheel (the look takes no counts).
+    let stick_mode = native
+        && b.stick_mouse.iter().copied().any(|vk| {
+            if is_mouse_button(vk) {
+                // SAFETY: a plain Win32 query.
+                unsafe { GetAsyncKeyState(vk.into()) < 0 }
+            } else {
+                key_held(keys, vk)
+            }
+        });
+    crate::mouselook::set_stick_mode(stick_mode);
+    let native = native && !crate::mouselook::radial_wheel_active() && !stick_mode;
     let now = Instant::now();
     let elapsed = m.last.map_or(Duration::from_millis(8), |last| now.duration_since(last));
     if native {
@@ -523,7 +550,21 @@ pub(super) fn sample(keys: &[KeyState]) -> Option<PadState> {
         right_x: if axes[7] - axes[6] != 0.0 { axes[7] - axes[6] } else { m.stick[0] },
         right_y: if axes[9] - axes[8] != 0.0 { axes[9] - axes[8] } else { m.stick[1] },
     };
-    Some(seat_pad(pad, seat, b, &axes, &held, m.stick))
+    let mut pad = seat_pad(pad, seat, b, &axes, &held, m.stick);
+    if stick_mode {
+        // Both sticks for the title's stick gestures: the mouse is the right stick, and the
+        // left too while no move key is held (the move keys roll it through eight directions).
+        pad.right_x = m.stick[0];
+        pad.right_y = m.stick[1];
+        if b.stick_both && !moving {
+            pad.left_x = m.stick[0];
+            pad.left_y = m.stick[1];
+        } else {
+            pad.left_x = axes[3] - axes[2];
+            pad.left_y = axes[5] - axes[4];
+        }
+    }
+    Some(pad)
 }
 
 /// The pad as the seat wants it (`VehicleKeys`, as in Darner's and this

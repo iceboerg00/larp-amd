@@ -205,12 +205,15 @@ Turn it on with *Mouse and keyboard → On* (Game tab). Set the game's control s
 | Esc, P | Pause | Pause |
 | ↑ / Z or ↓ / ← / → or G | Phone / Objective / Radio / Detonate (hold: partner) | Phone / Objective / Indicators |
 | Enter / Backspace | Accept / Back in menus | |
+| V (hold) | Mouse becomes the sticks: circle it for hot-wiring or hijacking a car (it turns both sticks; W/A/S/D take over the left one) | Same |
 
 **Classic scheme** (GTA V-like): Shift runs and sprints, Space jumps, Ctrl crouches, R is melee; the other keys are the same as Default.
 
 **Flying:** A/D yaw, and the look keys (if you bind them) pitch and roll.
 
 **The right stick is the mouse.** It turns the camera 1:1 through the game's own look input, on foot, aiming and in vehicles, so there is no stick emulation and the right-stick rows need no keys. You can still bind keys to them (Controls tab, *Right stick … (extra keys)*): with vehicle keys on, those keys pitch and roll an aircraft. How the camera re-centres behind a car is set by *Driving camera* (Display tab).
+
+**Stick gestures.** Hot-wiring and hijacking ask you to turn the sticks in circles, which the 1:1 camera can't do. Hold **V** (*Mouse as sticks* on the Controls tab) and circle the mouse: it drives the right stick, and the left stick too unless a move key is held (`StickMouseBoth = off` in `bindings.ini` keeps the left stick on the keys only).
 
 **F2** frees the mouse pointer (to use other windows) and takes it back.
 

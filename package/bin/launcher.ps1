@@ -387,7 +387,7 @@ $actions = @{
         X = @('Melee', 'Plane: yaw left'); Y = @('Interact / enter', 'Exit vehicle'); LS = @('Run (twice: sprint)', 'Horn / nitrous')
         RS = @('Look behind', 'Look behind'); View = @('Map', 'Map'); Menu = @('Pause', 'Pause')
         DpadUp = @('Phone', 'Phone'); DpadDown = @('Objective / minimap', 'Objective / minimap'); DpadLeft = @('Radio', 'Left indicator')
-        DpadRight = @('Detonate (hold: partner)', 'Right indicator'); Move = @('Move', 'Steer'); Look = @('Camera', 'Camera'); Sprint = @('Run, sprint (LS)', '-')
+        DpadRight = @('Detonate (hold: partner)', 'Right indicator'); StickMouse = @('Stick gestures', 'Hot-wire / hijack: circle the mouse'); Move = @('Move', 'Steer'); Look = @('Camera', 'Camera'); Sprint = @('Run, sprint (LS)', '-')
     }
 }
 # The right stick's movement is the mouse, through the game's own look (1:1, on foot, aiming and in
@@ -401,6 +401,7 @@ $actions.classic.B = @('Melee', 'Headlights'); $actions.classic.LS = @('Crouch',
 $rows = @(
     @('MoveUp', 'Left stick up', 'Move'), @('MoveDown', 'Left stick down', 'Move'), @('MoveLeft', 'Left stick left', 'Move'), @('MoveRight', 'Left stick right', 'Move'),
     @('Sprint', 'Sprint key', 'Sprint'),
+    @('StickMouse', 'Mouse as sticks (hold)', 'StickMouse'),
     @('RT', 'RT', 'RT'), @('LT', 'LT', 'LT'), @('RB', 'RB', 'RB'), @('LB', 'LB', 'LB'),
     @('A', 'A', 'A'), @('B', 'B', 'B'), @('X', 'X', 'X'), @('Y', 'Y', 'Y'),
     @('LS', 'Left stick click', 'LS'), @('RS', 'Right stick click', 'RS'),
@@ -532,6 +533,7 @@ function Set-BindingsView($b) {
     $kNative.Checked = & $flag $b.NativeAim $true
     $kMenu.Checked = & $flag $b.MenuMouse $true
     $kVehicle.Checked = & $flag $b.VehicleKeys $true
+    $script:stickBoth = if (& $flag $b.StickMouseBoth $true) { 'on' } else { 'off' }
     Update-Actions
 }
 $keyNames = '^([A-Za-z0-9]|Space|Enter|Esc|Tab|Shift|Ctrl|Alt|Backspace|Up|Down|Left|Right|Mouse[1-5]|WheelUp|WheelDown|0x[0-9A-Fa-f]{1,2})$'
@@ -549,6 +551,7 @@ function Save-Keys {
     $lines.Add('NativeAim = ' + $(if ($kNative.Checked) { 'on' } else { 'off' }))
     $lines.Add('MenuMouse = ' + $(if ($kMenu.Checked) { 'on' } else { 'off' }))
     $lines.Add('VehicleKeys = ' + $(if ($kVehicle.Checked) { 'on' } else { 'off' }))
+    $lines.Add('StickMouseBoth = ' + $script:stickBoth)
     $lines.Add('SprintMode = ' + $sprintModes[[Math]::Max(0, $cSprint.SelectedIndex)][1])
     for ($i = 0; $i -lt $rows.Count; $i++) {
         $keys = @(([string]$grid.Rows[$i].Cells['Keys'].Value) -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
