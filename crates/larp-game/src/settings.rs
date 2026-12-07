@@ -275,6 +275,22 @@ const fn rt(mut s: Setting) -> Setting {
     s
 }
 
+/// The frame rates offered (30, 40 and 60 are the console's; above 60 the layer's clock follows).
+const FRAME_RATES: &[Choice] = &[
+    c("30", 30.0),
+    c("40", 40.0),
+    c("60", 60.0),
+    c("72", 72.0),
+    c("90", 90.0),
+    c("100", 100.0),
+    c("120", 120.0),
+    c("144", 144.0),
+    c("165", 165.0),
+    c("180", 180.0),
+    c("240", 240.0),
+    c("300", 300.0),
+];
+
 const fn untested(
     key: &'static str,
     label: &'static str,
@@ -361,20 +377,7 @@ pub const SETTINGS: &[Setting] = &[
         // every apply. The layer's clock (larp_gpu::frame) ticks at that
         // interval and has no ceiling of its own.
         target: field(0x660, Kind::U32),
-        choices: &[
-            c("30", 30.0),
-            c("40", 40.0),
-            c("60", 60.0),
-            c("72", 72.0),
-            c("90", 90.0),
-            c("100", 100.0),
-            c("120", 120.0),
-            c("144", 144.0),
-            c("165", 165.0),
-            c("180", 180.0),
-            c("240", 240.0),
-            c("300", 300.0),
-        ],
+        choices: FRAME_RATES,
         when: When::Now,
         env: Some("LARP_FRAME_RATE"),
     },
@@ -714,7 +717,7 @@ pub const SETTINGS: &[Setting] = &[
     rt(untested("local_shadow_quality", "Local shadow quality", "Quality of the shadows of local lights.", 0x4b8, Kind::I32, QUALITY, When::Reset)),
     rt(untested("shadow_soft_shadows", "Soft shadows", "Soft shadows (default: Low; above Low they can leave blocky tiles).", 0x5ac, Kind::I32, QUALITY, When::Reset)),
     rt(untested("directional_screen_space_shadow_quality", "Sun screen-space shadows", "Quality of the sun's screen-space shadows.", 0x50c, Kind::F32, &[c("0", 0.0), c("1", 1.0), c("2", 2.0), c("3", 3.0)], When::Now)),
-    untested("desired_fps", "Desired frame rate", "A frame rate the title keeps beside the cap; no reader of it was found.", 0x49c, Kind::U32, &[c("30", 30.0), c("40", 40.0), c("60", 60.0)], When::Now),
+    untested("desired_fps", "Desired frame rate", "A frame rate the title keeps beside the cap; no reader of it was found. The cap that paces the game is Frame-rate cap (Picture).", 0x49c, Kind::U32, FRAME_RATES, When::Now),
     untested("graphics_quality_preset", "Graphics quality preset", "The title's graphics preset number; no reader of it was found.", 0x4ac, Kind::F32, &[c("0", 0.0), c("1", 1.0), c("2", 2.0), c("3", 3.0)], When::Now),
     untested("lighting_quality", "Lighting quality", "Quality of the lighting.", 0x4b4, Kind::I32, QUALITY, When::Now),
     untested("particle_quality", "Particle quality", "Quality of particles.", 0x4c0, Kind::I32, QUALITY, When::Now),

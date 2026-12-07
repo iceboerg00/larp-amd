@@ -67,6 +67,30 @@ impl File {
         })
     }
 
+    /// Rewrites the two comment lines above each option's line to this
+    /// build's (its label and what it does, its values and when a change
+    /// takes effect), so that a file an older build wrote lists the values
+    /// this one takes (the launcher reads them there). Lines that are not
+    /// such comments are left; true if any changed.
+    pub(super) fn refresh_comments(&mut self) -> bool {
+        let mut changed = false;
+        for i in 2..self.lines.len() {
+            let Some((key, _)) = entry(&self.lines[i]) else { continue };
+            let Some(s) = SETTINGS.iter().find(|s| s.key == key && s.page != Page::Launcher) else { continue };
+            if !(self.lines[i - 1].trim_start().starts_with("; Values:") && self.lines[i - 2].trim_start().starts_with(';')) {
+                continue;
+            }
+            let fresh = block(s);
+            for (at, line) in [(i - 2, &fresh[0]), (i - 1, &fresh[1])] {
+                if self.lines[at] != *line {
+                    self.lines[at] = line.clone();
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
     /// Moves each option whose line is in another section than its page's
     /// (one a later build regrouped, as the ray-tracing page) to its own:
     /// its line and the comment lines above it taken out, then put back by
@@ -248,8 +272,10 @@ fn localize_start_reason(why: &str) -> &str {
 /// and when a change takes effect, and its line at default.
 fn block(s: &Setting) -> Vec<String> {
     let mut tail = format!("Values: {}. {}", values(s), when(s.when));
-    if let Some(var) = s.env {
-        tail.push_str(&format!(" {var} wins over it."));
+    match s.env {
+        Some(var) if s.key == "frame_rate" => tail.push_str(&format!(" {var} is used only while this is default.")),
+        Some(var) => tail.push_str(&format!(" {var} wins over it.")),
+        None => {}
     }
     vec![format!("; {}. {}", s.label, s.about), format!("; {tail}"), format!("{} = default", s.key)]
 }

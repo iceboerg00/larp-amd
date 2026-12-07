@@ -489,7 +489,7 @@ pub fn load(path: PathBuf) {
     let mut file = file::File::parse(&text);
     // Options this build has that the file was written without (it is kept, not written anew):
     // added at default with their comments, so the launcher shows them too.
-    if !text.is_empty() && (file.regroup() | file.add_missing()) {
+    if !text.is_empty() && (file.regroup() | file.add_missing() | file.refresh_comments()) {
         match save(&path, &file.text()) {
             Ok(()) => println!("settings       {}: options of this build added at default", path.display()),
             Err(e) => tracing::warn!("settings: {} not written ({e})", path.display()),
@@ -547,6 +547,14 @@ pub fn load(path: PathBuf) {
         }
     }
     for o in &mut opts {
+        // The frame-rate cap set in the file (F10, the launcher) wins over `LARP_FRAME_RATE`,
+        // which holds only while the file says default.
+        if o.def.key == "frame_rate"
+            && o.wanted.is_some()
+            && let Some((var, _)) = o.env.take()
+        {
+            println!("frame rate     the settings file's cap wins over {var}={}", std::env::var("LARP_FRAME_RATE").unwrap_or_default());
+        }
         // A profile is begun from the menu each time, never by the file.
         if o.def.target == Target::Profile {
             o.wanted = None;
