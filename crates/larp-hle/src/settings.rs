@@ -239,11 +239,13 @@ fn env(s: &Setting) -> Option<(String, f64)> {
     let var = s.env?;
     let text = std::env::var(var).ok()?;
     let value = match s.target {
+        // A part of the output's size, or a mode's name (`quality`, `performance`, ...).
         Target::UpscalerScale | Target::RrScale => text
             .trim()
             .parse::<f64>()
             .ok()
-            .filter(|v| (0.33..=1.0).contains(v)),
+            .filter(|v| (0.33..=1.0).contains(v))
+            .or_else(|| s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value)),
         Target::Field { .. } => text
             .trim()
             .parse::<u32>()
