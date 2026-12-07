@@ -195,20 +195,79 @@ resolve_runtime() {
   export WINESERVER="$WINESERVER_BIN"
 }
 
-has_vulkan_icd() {
-  if [ -n "${VK_DRIVER_FILES:-}" ]; then
-    local f
-    IFS=':' read -ra files <<< "$VK_DRIVER_FILES"
-    for f in "${files[@]}"; do
-      [ -f "$f" ] && return 0
-    done
-    return 1
+normalize_path() {
+  local p="$1"
+  p="${p//$'\r'/}"
+  p="${p#"${p%%[![:space:]]*}"}"
+  p="${p%"${p##*[![:space:]]}"}"
+  if [[ "$p" == \"*\" && ${#p} -ge 2 ]]; then
+    p="${p:1:${#p}-2}"
+  elif [[ "$p" == \'*\' && ${#p} -ge 2 ]]; then
+    p="${p:1:${#p}-2}"
   fi
-  local d
-  for d in /usr/share/vulkan/icd.d /etc/vulkan/icd.d /usr/local/share/vulkan/icd.d; do
-    [ -d "$d" ] && compgen -G "$d/*.json" >/dev/null 2>&1 && return 0
+  if [ -n "$p" ] && [ ! -e "$p" ]; then
+    local unescaped
+    unescaped="$(printf '%s' "$p" | sed -E 's/\\([][ (){}&;"'\''!$`*?<>|])/\1/g')"
+    [ -e "$unescaped" ] && p="$unescaped"
+  fi
+  if [ "$p" = "~" ]; then
+    p="$HOME"
+  elif [[ "$p" == "~/"* ]]; then
+    p="$HOME/${p#\~/}"
+  fi
+  while [[ "$p" != "/" && "$p" == */ ]]; do
+    p="${p%/}"
   done
-  return 1
+  printf '%s' "$p"
+}
+
+find_vulkan_icds() {
+  local -a dirs=()
+  local var val item f
+  for var in VK_DRIVER_FILES VK_ICD_FILENAMES VK_ADD_DRIVER_FILES; do
+    val="${!var:-}"
+    [ -n "$val" ] || continue
+    IFS=':' read -ra items <<< "$val"
+    for item in "${items[@]}"; do
+      if [ -f "$item" ]; then
+        printf '%s\n' "$item"
+      elif [ -d "$item" ]; then
+        dirs+=("$item")
+      fi
+    done
+  done
+
+  if [ -z "${VK_DRIVER_FILES:-}" ] && [ -z "${VK_ICD_FILENAMES:-}" ]; then
+    dirs+=(
+      /run/opengl-driver/share/vulkan/icd.d
+      /run/opengl-driver-32/share/vulkan/icd.d
+      /usr/share/vulkan/icd.d
+      /etc/vulkan/icd.d
+      /usr/local/share/vulkan/icd.d
+    )
+    if [ -n "${XDG_DATA_DIRS:-}" ]; then
+      IFS=':' read -ra xdg_dirs <<< "$XDG_DATA_DIRS"
+      for item in "${xdg_dirs[@]}"; do
+        [ -n "$item" ] && dirs+=("$item/vulkan/icd.d")
+      done
+    fi
+  fi
+
+  local -A seen=()
+  for item in "${dirs[@]}"; do
+    [ -d "$item" ] || continue
+    for f in "$item"/*.json; do
+      [ -f "$f" ] || continue
+      if [ -z "${seen[$f]+x}" ]; then
+        seen[$f]=1
+        printf '%s\n' "$f"
+      fi
+    done
+  done
+}
+
+has_vulkan_icd() {
+  [ -n "$(find_vulkan_icds)" ]
 }
 
 check_deps() {
@@ -216,6 +275,7 @@ check_deps() {
   [ -f "$exe" ] || die "Missing larp.exe (checked bin/larp.exe and target/x86_64-pc-windows-msvc/release/larp.exe)"
   if [ "$mode" = "play" ]; then
     [ -n "${GAME:-}" ] || die "GAME path is not set. Run './larp.sh setup' or pass '--game /path/to/gtavi'."
+    GAME="$(normalize_path "$GAME")"
     if [ -f "$GAME" ]; then
       GAME="$(cd "$(dirname "$GAME")" && pwd)"
     elif [ -d "$GAME" ] && [ ! -f "$GAME/game_scarlett_master.exe" ] && [ -f "$GAME/game/game_scarlett_master.exe" ]; then
@@ -224,7 +284,7 @@ check_deps() {
     [ -d "$GAME" ] || die "GAME directory does not exist: $GAME"
     [ -f "$GAME/game_scarlett_master.exe" ] || die "game_scarlett_master.exe not found in GAME=$GAME"
   fi
-  has_vulkan_icd || die "No Vulkan ICD found. Install your GPU Vulkan driver (e.g. 'vulkan-radeon' on Arch, 'mesa-vulkan-drivers' on Debian/Ubuntu/Fedora)."
+  has_vulkan_icd || die "No Vulkan ICD found. Install your GPU Vulkan driver (e.g. 'vulkan-radeon' on Arch, 'mesa-vulkan-drivers' on Debian/Ubuntu/Fedora, or 'hardware.graphics.enable = true' on NixOS)."
   if [ "$mode" = "play" ] && [ "$USE_GAMESCOPE" = "on" ] && ! command -v gamescope >/dev/null 2>&1; then
     die "USE_GAMESCOPE=on requested, but 'gamescope' is not installed. Install gamescope or run with '--no-gamescope'."
   fi
@@ -327,11 +387,11 @@ run_doctor() {
       echo "  Wine override: $VK_DRIVER_FILES"
     fi
     local icds
-    icds="$(ls /usr/share/vulkan/icd.d/*.json /etc/vulkan/icd.d/*.json 2>/dev/null | tr '\n' ' ' || true)"
+    icds="$(find_vulkan_icds | tr '\n' ' ' || true)"
     if [ -n "$icds" ]; then
       echo "  System ICDs:   $icds"
     else
-      echo "  System ICDs:   none (install 'vulkan-radeon' on Arch, or 'mesa-vulkan-drivers' on Debian/Ubuntu/Fedora)"
+      echo "  System ICDs:   none (install 'vulkan-radeon' on Arch, 'mesa-vulkan-drivers' on Debian/Ubuntu/Fedora, or 'hardware.graphics.enable = true' on NixOS)"
     fi
     if command -v vulkaninfo >/dev/null 2>&1; then
       VK_DRIVER_FILES="" vulkaninfo --summary 2>/dev/null | grep -E 'deviceName|driverInfo|driverName' | sed 's/^/  /' || true
@@ -488,7 +548,10 @@ run_tui() {
         echo ""
         read -r -p "Press Enter to return to menu..." _
         ;;
-      4) GAME="$(prompt_val "Path to game folder (with game_scarlett_master.exe):" "${GAME:-}" || echo "${GAME:-}")" ;;
+      4)
+        GAME="$(prompt_val "Path to game folder (with game_scarlett_master.exe):" "${GAME:-}" || echo "${GAME:-}")"
+        GAME="$(normalize_path "$GAME")"
+        ;;
       5) pick_proton_tui ;;
       6) [ "$CONSOLE" = "series-x" ] && CONSOLE="series-s" || CONSOLE="series-x" ;;
       7)
@@ -698,7 +761,7 @@ extra_kv=()
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
-    --game) GAME="${2:?missing value for --game}"; shift 2 ;;
+    --game) GAME="$(normalize_path "${2:?missing value for --game}")"; shift 2 ;;
     --proton) PROTON="${2:?missing value for --proton}"; shift 2 ;;
     --console) CONSOLE="${2:?missing value for --console}"; shift 2 ;;
     --fps) LARP_FRAME_RATE="${2:?missing value for --fps}"; shift 2 ;;
