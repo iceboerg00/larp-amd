@@ -307,6 +307,22 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "4" => Some(3.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
+        // A tone mapper by its name, or a number.
+        Target::HdrTonemap { field: 0 } => {
+            let t = text.trim().to_ascii_lowercase();
+            if t == "off" {
+                Some(-1.0)
+            } else {
+                larp_gpu::tonemap::tone_mapper_of(&t).map(f64::from).or_else(|| t.parse::<f64>().ok().filter(|v| (-1.0..=4.0).contains(v)))
+            }
+        }
+        // The peak: `display` or nits.
+        Target::HdrTonemap { field: 1 } => match text.trim() {
+            t if t.eq_ignore_ascii_case("display") || t == "0" => Some(0.0),
+            t => t.parse::<f64>().ok().filter(|v| (200.0..=4000.0).contains(v)),
+        },
+        Target::HdrTonemap { field: 2 } => text.trim().parse::<f64>().ok().filter(|v| (80.0..=500.0).contains(v)),
+        Target::HdrTonemap { .. } => text.trim().parse::<f64>().ok().filter(|v| v.is_finite() && (0.0..=4.0).contains(v)),
         // A level by its text (it has no variable).
         Target::VramLimit => match text.trim().trim_end_matches('%') {
             "0" | "off" => Some(0.0),
@@ -382,6 +398,7 @@ fn ours(target: Target, value: Option<f64>) {
             larp_core::i18n::set_language(tag);
         }
         Target::VramLimit => larp_gpu::cardmem::ask_percent(value.map_or(0, |v| v as u32)),
+        Target::HdrTonemap { field } => larp_gpu::tonemap::ask(field, value),
         Target::MfgUnlock => larp_gpu::mfg_unlock::set(value == Some(1.0)),
         Target::Field { .. } | Target::OutputSize { .. } | Target::QualityPreset | Target::RtPreset | Target::Profile | Target::Launcher { .. } => {}
     }
@@ -427,6 +444,7 @@ fn ours_status(target: Target) -> String {
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
         Target::MfgUnlock => larp_gpu::mfg_unlock::status(),
+        Target::HdrTonemap { .. } => larp_gpu::tonemap::status(),
         Target::Language | Target::FirstPerson | Target::DarnerMouse | Target::VehicleCamera | Target::QualityPreset | Target::RtPreset | Target::Profile | Target::VramLimit | Target::Launcher { .. } | Target::Field { .. } | Target::OutputSize { .. } => {
             String::new()
         }
@@ -782,6 +800,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::RtPreset
             | Target::Profile
             | Target::VramLimit
+            | Target::HdrTonemap { .. }
             | Target::Launcher { .. }
             | Target::Language => None,
         }
@@ -831,6 +850,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::RtPreset
             | Target::Profile
             | Target::VramLimit
+            | Target::HdrTonemap { .. }
             | Target::Launcher { .. }
             | Target::Language => {}
         }

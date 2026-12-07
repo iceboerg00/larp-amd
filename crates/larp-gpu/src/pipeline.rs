@@ -181,6 +181,9 @@ impl Shader {
                 // output.
                 match &mut done {
                     Ok(t) => {
+                        if self.stage == "pixel" {
+                            crate::tonemap::note_translation(&self.hash, &t.host.dxil);
+                        }
                         let applied = crate::shader_replace::apply(&self.hash, self.stage, &mut t.host);
                         t.replaced = applied.is_some();
                         if without && applied.is_none() {

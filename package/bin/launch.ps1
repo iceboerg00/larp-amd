@@ -92,6 +92,7 @@ $spec = [ordered]@{
     dlss_nr_automask = @('on', '^(on|off)$', 'on or off')
     hdr             = @('off', '^(off|on)$', 'off or on')
     hdr_paper_white = @('150', '^([89][0-9]|[1-4][0-9]{2}|500)$', 'a number of nits from 80 to 500')
+    hdr_tonemap     = @('renodrt', '^(renodrt|aces|dice|reinhard|game|off)$', 'renodrt, aces, dice, reinhard, game or off')
     hdr_max_nits    = @('display', '^(display|[2-9][0-9]{2}|[1-9][0-9]{3}|10000)$', 'display or a number of nits from 200 to 10000')
     card_budget     = @('default', '^(default|[1-9][0-9]{3,5})$', 'default or a number of MB (as 16384)')
     vram_limit      = @('menu', '^(menu|off|90|85|80|75|70|65|60|55|50)$', 'menu, off or a share from 50 to 90 (as 80)')
@@ -263,6 +264,8 @@ if ($opt['hdr'] -eq 'on') {
     $env:LARP_HDR = '1'
     $env:LARP_HDR_PAPER_WHITE = $opt['hdr_paper_white']
     if ($opt['hdr_max_nits'] -ne 'display') { $env:LARP_HDR_MAX_NITS = $opt['hdr_max_nits'] }
+    # Tone mapping before the HUD (hdr-larp, native; crate larp-gpu tonemap): RenoDRT unless chosen.
+    if ($opt['hdr_tonemap'] -ne 'renodrt') { $env:LARP_HDR_TONEMAP = $opt['hdr_tonemap'] }
 }
 # DLSS 5 neural rendering: the model the launcher's Setup tab put in bin\dlssnr\<build>, copied to the
 # model folder (bin\dlss) where NGX looks; a .rar there is unpacked with Windows' tar first.

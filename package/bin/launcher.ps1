@@ -551,6 +551,7 @@ $script:col = 570; $script:y = $ultra.Top + 66
 Add-Heading 'HDR'
 Add-Choice 'hdr' 'HDR10 output' @(@('Off (SDR)', 'off'), @('On', 'on')) 'off' 'Presents in HDR10 when Windows'' HDR is on for the monitor. Only then does the game offer its own HDR mode and HDR menu (in its Display settings). Off: SDR, as before.' | Out-Null
 Add-Choice 'hdr_paper_white' 'Menu and HUD brightness' @(@('150 nits', '150'), @('100 nits', '100'), @('200 nits', '200'), @('250 nits', '250'), @('300 nits', '300')) '150' 'The brightness of the menus, HUD and larp''s panels over HDR (paper white).' | Out-Null
+Add-Choice 'hdr_tonemap' 'HDR tone mapping' @(@('RenoDRT (reference)', 'renodrt'), @('ACES filmic', 'aces'), @('DICE neutral', 'dice'), @('Reinhard', 'reinhard'), @('The game''s curve, graded', 'game'), @('Off (the game''s own picture)', 'off')) 'renodrt' 'Tone mapping and grading before the HUD, built in (hdr-larp''s, after RenoDX; no ReShade needed). Only with HDR on. Peak brightness below is its target; exposure, contrast, saturation, black floor, vignette and the rest are in F10 (Picture), live. Off: the game''s HDR as before.' | Out-Null
 Add-Choice 'hdr_max_nits' 'Peak brightness' @(@('The monitor''s own', 'display'), @('400 nits', '400'), @('600 nits', '600'), @('1000 nits', '1000'), @('1500 nits', '1500'), @('4000 nits', '4000')) 'display' 'The peak the game tone-maps to. The monitor''s own is what Windows reports; set it lower if highlights clip.' | Out-Null
 
 # ================= Performance =================

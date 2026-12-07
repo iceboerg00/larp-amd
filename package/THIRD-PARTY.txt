@@ -36,3 +36,9 @@ bin\SDL3.dll
     SDL 3.4.20. zlib licence, see https://github.com/libsdl-org/SDL
 
 The game is not part of this package: you need your own copy.
+
+hdr-larp (https://github.com/sov87/hdr-larp), GPL-3.0-or-later: the HDR tone mapping shaders in bin\shader-replace
+(7c649c422f6208e4.pixel.hdr.dxil, 6c948c6e56430fb7.pixel.hdr.dxil), compiled from shaders/replace in the source.
+
+RenoDX (https://github.com/clshortfuse/renodx), MIT License, Copyright (c) 2023-2026 Carlos Lopez (clshortfuse) and
+RenoDX Contributors: the tone mapping methodology (RenoDRT) and grading conventions the shaders above follow.
