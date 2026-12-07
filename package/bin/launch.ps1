@@ -50,6 +50,10 @@ $spec = [ordered]@{
     # this package's
     resolution      = @('default', '^(default|monitor|[1-9][0-9]{2,4}x[1-9][0-9]{2,4})$', 'default, monitor or a size as 3440x1440')
     frame_pacing    = @('smooth', '^(smooth|cap)$', 'smooth or cap')
+    weather         = @('off', '^(off|classic)$', 'off or classic')
+    aim_vignette    = @('on', '^(on|off)$', 'on or off')
+    lens_flare      = @('on', '^(on|off)$', 'on or off')
+    pad_hides_cursor = @('on', '^(on|off)$', 'on or off')
     monitor         = @('primary', '^(primary|[1-9]|\\\\\.\\display[0-9]+)$', 'primary, a number (1, 2, ...) or a device name as \\.\DISPLAY2')
     borderless      = @('menu', '^(menu|on|off)$', 'menu, on or off')
     prompts         = @('auto', '^(auto|xbox|playstation|keys)$', 'auto, xbox, playstation or keys')
@@ -209,6 +213,12 @@ if ($resolution -ne 'default') {
 if ($opt['prompts'] -ne 'auto') { $env:LARP_PROMPTS = $opt['prompts'] }
 $env:LARP_FRAME_CAP = $opt['frame_cap']
 if ($opt['frame_pacing'] -eq 'cap') { $env:LARP_FRAME_PACING = 'cap' }
+# CNF's title patches (each checks the title's bytes first): the stuck weather, the aiming / speed
+# vignette, the lens flare; and the cursor hidden in fullscreen while a pad plays.
+if ($opt['weather'] -eq 'classic') { $env:LARP_WEATHER = 'classic' }
+if ($opt['aim_vignette'] -eq 'off') { $env:LARP_NO_AIM_VIGNETTE = '1' }
+if ($opt['lens_flare'] -eq 'off') { $env:LARP_NO_LENS_FLARE = '1' }
+if ($opt['pad_hides_cursor'] -eq 'off') { $env:LARP_PAD_HIDES_CURSOR = '0' }
 # The monitor the game opens on (its refresh sets the frame cap's auto).
 if ($opt['monitor'] -ne 'primary') { $env:LARP_MONITOR = $opt['monitor'] }
 # Streamline's swap chain and Intel's cannot both be the swap chain: XeSS frame generation, asked

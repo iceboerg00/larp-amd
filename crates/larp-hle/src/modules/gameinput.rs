@@ -30,6 +30,7 @@ use crate::{HleExport, HleModule};
 pub(crate) mod menumouse;
 pub(crate) mod mnk;
 mod mouse;
+mod padcursor;
 pub(crate) use mnk::aim_settings;
 
 /// The F10 settings menu has the input.
@@ -40,6 +41,7 @@ mod playstation;
 mod script;
 mod sdl;
 mod stats;
+mod taps;
 
 /// Whether a PlayStation pad (DualSense, DualSense Edge, or DualShock 4) is connected over HID.
 pub fn playstation_pad_present() -> bool {
@@ -569,6 +571,8 @@ struct State {
     pending: Vec<Event>,
     /// Device callbacks running now: token and thread.
     running: Vec<(u64, ThreadId)>,
+    /// Key and mouse-button taps kept until the title reads the pad ([`taps`]).
+    taps: taps::Taps,
 }
 
 pub struct Hub {
@@ -621,6 +625,7 @@ impl Hub {
                 callbacks: Vec::new(),
                 pending: Vec::new(),
                 running: Vec::new(),
+                taps: Default::default(),
             }),
             returned: Condvar::new(),
         }));
@@ -696,6 +701,9 @@ impl Hub {
         };
         #[cfg(feature = "diagnostics")]
         let keys = record_keys(keys);
+        for pad in pads.iter().flatten() {
+            padcursor::poll(pad);
+        }
         let (pads, keys) = held_at_menu(menu_input(pads, perf_key(keys)));
         let events = self.state().poll(&self.devices, pads, keys);
         stats::polled();
@@ -756,6 +764,8 @@ impl State {
             None if HOST_PAD_USED.load(Ordering::Relaxed) => PadState::default(),
             None => fallback(&keys),
         };
+        // A tap shorter than a title frame stays pressed until the title reads it (`taps`).
+        let typed = self.taps.poll(typed, mnk::enabled(), now);
         // The input used last, for the button prompts: a host pad pressing something, or the
         // keys and mouse buttons (with mouse and keyboard on, also the mouse moving the camera).
         let pad_used = pads.iter().flatten().any(PadState::pressed);
@@ -908,7 +918,7 @@ extern "system" fn current_reading(
 ) -> HRESULT {
     let hub = hub(this);
     stats::call(stats::Call::Current, hub.index(device));
-    let state = hub.state();
+    let mut state = hub.state();
     let newest = |i: usize| {
         state.slots[i]
             .history
@@ -934,7 +944,18 @@ extern "system" fn current_reading(
         "input: current reading"
     );
     counted(&state, hub.index(device), found, true);
-    hand(out, found)
+    let seen = found.and_then(|r| match r.value {
+        Value::Pad(p) => Some(p),
+        _ => None,
+    });
+    let result = hand(out, found);
+    // The taps this reading showed are done (`taps`).
+    if result == S_OK
+        && let Some(pad) = seen
+    {
+        state.taps.read(pad);
+    }
+    result
 }
 
 /// Counts what a reading call on `device` answers (`stats`).

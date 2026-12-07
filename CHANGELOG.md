@@ -11,6 +11,7 @@ The first larp frontier release, on iceboerg00's 4.5.1. Shader recompile: yes.
 Sources of every port: `CREDITS.md`.
 
 ### Added
+- Weather fix (Classic), aim/speed vignette and lens flare toggles, cursor hidden on controller in fullscreen (launcher Game tab, F10 Launcher page, `options.ini`); short key taps no longer missed; DelusionFix's wave32 tile-list allocation patch. Ported from CNF's larp 2026-12-06e (`CREDITS.md`).
 - Launcher (`launcher.cmd`, `package/bin/launcher.ps1`) in place of `configure.cmd`, with an In-game (F10) tab
   that reads and writes the game's `settings.ini`, visual presets, Card fixes grouped by maker.
 - F10: Ray tracing page, Launcher page (`options.ini`, marked restart needed), *All quality options* and
