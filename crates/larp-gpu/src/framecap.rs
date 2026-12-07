@@ -154,7 +154,7 @@ pub(crate) fn presented(gap: Duration) {
         recent.0.push_back(us);
     }
     recent.1 += 1;
-    if recent.1 < 30 || recent.0.len() < 60 {
+    if recent.1 < 120 || recent.0.len() < 120 {
         return;
     }
     recent.1 = 0;
@@ -162,11 +162,19 @@ pub(crate) fn presented(gap: Duration) {
     sorted.sort_unstable();
     let p90 = sorted[sorted.len() * 9 / 10];
     drop(recent);
+    // Every change is given to Reflex (through Streamline while DLSS frame generation runs,
+    // which re-syncs its pacing each time): so it changes seldom. Up at once when the frames
+    // are clearly slower than the limit (5 %); down 3 % only every fourth look (about every
+    // 8 to 16 s) and only while the frames keep to it.
+    static LOOKS: AtomicU32 = AtomicU32::new(0);
+    let looks = LOOKS.fetch_add(1, Relaxed) + 1;
     let now = SMOOTH_US.load(Relaxed);
-    let next = if now == 0 || f64::from(p90) > f64::from(now) * 1.03 {
+    let next = if now == 0 || f64::from(p90) > f64::from(now) * 1.05 {
         (f64::from(p90) * 1.03) as u32
-    } else {
+    } else if looks % 4 == 0 && f64::from(p90) <= f64::from(now) * 1.01 {
         (f64::from(now) * 0.97) as u32
+    } else {
+        now
     };
     // No slower than 20 frames a second, no quicker than the cap.
     let next = next.min(50_000);

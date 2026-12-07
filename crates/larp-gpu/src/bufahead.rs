@@ -1,5 +1,5 @@
 //! Host copies of small title buffers made ahead of the draw that needs them
-//! (`LARP_BUFFER_AHEAD`: `1`, the default, or `0`).
+//! (`LARP_BUFFER_AHEAD=1`; off by default until its copies are seen used).
 //!
 //! A buffer's host copy is made at its first fetch (`crate::shadow::find`), and
 //! that fetch happens inside a draw's making on a recording thread: the make
@@ -37,7 +37,9 @@ use crate::shadow::Shadow;
 pub(crate) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = !matches!(std::env::var("LARP_BUFFER_AHEAD").unwrap_or_default().trim(), "0" | "off");
+        // Off by default: the first flight here (7 Dec) saw no draw use a copy made ahead
+        // (used_by_draws 0, never_drawn 378 in 30 s) while those copies cost upkeep.
+        let on = matches!(std::env::var("LARP_BUFFER_AHEAD").unwrap_or_default().trim(), "1" | "on");
         tracing::info!(
             on,
             frame_mb = frame_mb(),
