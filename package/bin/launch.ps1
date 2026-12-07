@@ -104,7 +104,8 @@ if (Test-Path $ini) {
 }
 
 # Intel XeSS frame generation: Intel's own SDK release, fetched once into bin\xess when xess_fg asks for it
-# (pinned and checked against its SHA-256; not shipped: Intel's licence, and 77 MB). Only its two DLLs and the licence.
+# (pinned and checked against its SHA-256) where the package has no bin\xess (release packages ship it). Only
+# its two DLLs and the licence.
 $XessUrl = 'https://github.com/intel/xess/releases/download/v3.0.2/XeSS_SDK_3.0.2.zip'
 $XessSha = '88B8A373F30E33F3558A77A93E634F11B8132FC3047EA1A8EDEEAD32B8471990'
 function Get-Xess {

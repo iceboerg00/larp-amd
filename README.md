@@ -147,8 +147,8 @@ Every choice is saved to `options.ini` (and `bindings.ini` for keys) when you pr
 | Item | What it does |
 |---|---|
 | Game folder | The folder with `game_scarlett_master.exe`. Saved in `game-dir.txt`. |
-| NVIDIA Streamline | Downloads NVIDIA's Streamline SDK into `bin\streamline` (NVIDIA's licence doesn't allow shipping it). Needed for the *NVIDIA Streamline* option. |
-| DLSS 5 model | *Add DLSS 5 model...* copies `nvngx_dlssnr.dll` (or the FP16 build's `.rar`, unpacked with Windows' own tar) into `bin\dlssnr\standard` or `bin\dlssnr\fp16`. |
+| NVIDIA Streamline | Shipped in `bin\streamline`. The button downloads it from NVIDIA's GitHub (signature checked) only where it is missing. Needed for the *NVIDIA Streamline* option. |
+| DLSS 5 model | The standard model ships in `bin\dlssnr\standard`. *Add DLSS 5 model...* copies `nvngx_dlssnr.dll` (or the FP16 build's `.rar`, unpacked with Windows' own tar) into `bin\dlssnr\standard` or `bin\dlssnr\fp16`. |
 | NVIDIA shader heap | Raises the driver's shader memory for `larp.exe` from 512 MiB to 2 GiB (1 GiB on 8 GB cards). Without it, NVIDIA cards can crash with *Device Removed* once the ray-tracing shaders load. Needs one administrator prompt, and stays set. |
 | Graphics preference | On PCs with two GPUs, tells Windows to run `larp.exe` on the dedicated card. |
 | Hardware-accelerated GPU scheduling | Shows whether it's on. DLSS frame generation needs it. The button opens Windows' graphics settings. |
@@ -160,8 +160,8 @@ Every choice is saved to `options.ini` (and `bindings.ini` for keys) when you pr
 | Frame cap | Auto / Off / a number | The most frames shown per second, generated ones included. Auto sits just under the monitor's refresh, so VRR stays on. |
 | Mouse and keyboard | Off / On | Gimzzy's mouse and keyboard. Keys are set on the Controls tab. |
 | Precompile before start | On / Off | Builds known shaders before the game starts, so they aren't built while you play. |
-| Intel XeSS frame generation | Off / 2× / 3× / 4× | Intel's frame generation, on any card. It replaces the frame generation chosen in F10. The first start downloads Intel's files (77 MB). |
-| NVIDIA Streamline | Off / On | Off (default): DLSS frame generation through NGX, 2×–4× on RTX 50. On: through NVIDIA's Streamline (download it on the Setup tab first); Reflex is turned on while it runs. NVIDIA cards only; ignored on others. |
+| Intel XeSS frame generation | Off / 2× / 3× / 4× | Intel's frame generation, on any card. It replaces the frame generation chosen in F10. Intel's files ship in `bin\xess`. |
+| NVIDIA Streamline | Off / On | Off (default): DLSS frame generation through NGX, 2×–4× on RTX 50. On: through NVIDIA's Streamline (shipped in `bin\streamline`); Reflex is turned on while it runs. NVIDIA cards only; ignored on others. |
 | FSR frame generation pacing | AMD swap chain / larp | How FSR frame generation is paced. AMD's swap chain is smooth with no ghosting; larp gives a few more frames with some ghosting. |
 | FSR frame generation version | Auto / 3.1 / 4.0 | Auto uses the newest version. If an RX 9000 card goes black with frame generation on, try 3.1. |
 
@@ -182,7 +182,7 @@ The settings of the F10 menu, read from and written to the game's `data\7952987A
 | Output resolution from | The game's setting / This monitor | *The game's setting* uses the size below (the same as F10's). *This monitor* uses the monitor's own size at every start. |
 | Output resolution | The game's own / 16:9, 21:9, 32:9, 16:10 sizes | The ultrawide fix: 21:9 and 32:9 fill the screen, and the menus and HUD stay 16:9 in the centre. Non-16:9 sizes need the Series X. Shared with F10. |
 | Borderless fullscreen | The game's setting / On / Off | A window covering the whole screen: switching away is instant and VRR still works. Shared with F10. |
-| Button prompts | Auto / Xbox / PlayStation / Keyboard | Which buttons the game's hints show. Auto shows PlayStation buttons when a DualSense or DualShock 4 is connected. |
+| Button prompts | Auto / Xbox / PlayStation / Keyboard | Which buttons the game's hints show. *Keyboard* shows the keys you bound on the Controls tab (Interact shows **F** when F is bound to it). Auto: your keys while mouse and keyboard is on, PlayStation buttons when a DualSense or DualShock 4 is connected, otherwise Xbox. |
 | Driving camera | The game's own / Auto / Never re-centre | Auto leaves the camera where the mouse put it for 1.5 s, then re-centres it. Shared with F10. |
 
 ### Picture
@@ -296,6 +296,8 @@ Turn it on with *Mouse and keyboard → On* (Game tab). Set the game's control s
 
 **Stick gestures.** Hot-wiring and hijacking ask you to turn the sticks in circles, which the 1:1 camera can't do. Hold **V** (*Mouse as sticks* on the Controls tab): circle the mouse for the right stick and roll W→D→S→A round for the left, so the two can turn differently. (`StickMouseBoth = on` in `bindings.ini` makes the mouse turn both the same way.)
 
+**Prompts:** with mouse and keyboard on, the game's button hints show the keys of `bindings.ini` (the first key bound to each button; for running, the sprint key). A button bound only to the mouse wheel, or not bound, keeps its pad picture.
+
 **F2** frees the mouse pointer (to use other windows) and takes it back.
 
 ---
@@ -384,7 +386,20 @@ or by hand: `cargo build --release --locked -p larp` makes `target\release\larp.
 To make a release zip: `powershell -File tools\package.ps1 -Runtime larp-runtime.zip`. It writes `dist\larp-frontier-<version>.zip`, `dist\larp-frontier-<version>-source.zip` and `dist\SHA256SUMS.txt`.
 
 ### Runtime DLLs
-The package needs DLLs that are not built here and not kept in the repository: the DirectX 12 Agility SDK (`bin\D3D12`), NVIDIA DLSS (`bin\dlss`), AMD FidelityFX (`bin\fsr`), SDL3 and the MSVC runtime. Their versions and SHA-256 are pinned in `package/runtime.sha256` (see [`CREDITS.md`](CREDITS.md)). `tools\make-runtime-zip.ps1 -From <an install>` collects them into `larp-runtime.zip`, checking each hash.
+Every release package ships every DLL it uses, unmodified from its maker, listed in the package's `THIRD-PARTY.txt`:
+
+| Folder | What | From |
+|---|---|---|
+| `bin\D3D12` | DirectX 12 Agility SDK 1.620.2 | Microsoft |
+| `bin\` (`msvcp140`, `vcruntime140`, `vcruntime140_1`) | Visual C++ runtime 14.50 | Microsoft |
+| `bin\dlss` | DLSS 310.9.16: Super Resolution, Ray Reconstruction, Frame Generation | NVIDIA |
+| `bin\dlssnr\standard` | DLSS 5 neural rendering model (RTX Remix's) | NVIDIA |
+| `bin\streamline` | Streamline SDK 2.14.16 (interposer, DLSS-G, Reflex, PCL) | NVIDIA |
+| `bin\fsr` | FidelityFX SDK: upscaler 4.1.2, frame generation 4.0.2, loader | AMD |
+| `bin\xess` | XeSS SDK 3.0.2: frame generation, XeLL | Intel |
+| `bin\SDL3.dll` | SDL 3.4.20 | libsdl.org |
+
+They are not kept in the repository. All but XeSS come from `larp-runtime.zip` (each file's SHA-256 is pinned in `package/runtime.sha256`; `tools\make-runtime-zip.ps1 -From <an install>` makes it); XeSS is downloaded from Intel's GitHub release, its SHA-256 pinned. The FP16 DLSS 5 build for older cards is not shipped (it is a modified build, not NVIDIA's): add it with *Add DLSS 5 model...*.
 
 ### GitHub Actions
 `.github/workflows/build.yml` builds on every push to `main`, on pull requests and by hand (*Actions → build → Run workflow*):
@@ -392,7 +407,7 @@ The package needs DLLs that are not built here and not kept in the repository: t
 1. installs the pinned Rust toolchain and finds `dxc` in the runner's Windows SDK;
 2. `cargo build --release --locked -p larp`, then the tests (informational);
 3. downloads `larp-runtime.zip` from this repository's release named **`runtime`** and checks every DLL against `package/runtime.sha256`;
-4. runs `tools/package.ps1` and keeps the zips as the run's artifact.
+4. downloads Intel XeSS from Intel's release (SHA-256 pinned), runs `tools/package.ps1` and keeps the zips as the run's artifact.
 
 A pushed tag `v*` (for example `v2026.12.06-amd-4.5-plus1`) also makes a GitHub release with the package, the source zip and `SHA256SUMS.txt`, its text from `package/RELEASE-NOTES.md`.
 
@@ -404,4 +419,4 @@ One-time set-up: make a release named `runtime` (tag `runtime`) and attach `larp
 
 larp-frontier stands on **larp**, the community repository **gamingwithhomie/larp**, and **[iceboerg00/larp-amd](https://github.com/iceboerg00/larp-amd)** 4.5 (its AMD and Intel fixes; gamingwithhomie, MrEikka/jaxe). Ported here: **Gimzzy**'s larp 2.0.0 (mouse and keyboard, the vehicle camera, ultrawide), **Darner** (the bindings format, HDR display handling), **larp-dilih** 1.1–1.2.2 (background shader building, precompile, the NVIDIA classification and stall-guard fixes, Ray Reconstruction work, the shadow floors and HDR fixes), **Bruno Magalhães** (the tiled shadow translation, PR #432), **Mathi5** and **ZerefDragnee1l** (HDR fixes). Every source, commit and the third-party software are listed in [`CREDITS.md`](CREDITS.md).
 
-Licensed under the **GNU GPL v3 or later** (see `LICENSE`). NVIDIA DLSS and Streamline, AMD FidelityFX, Intel XeSS, Microsoft's Agility SDK and runtime, and SDL belong to their owners and are under their own licences; Streamline and XeSS are downloaded from their makers rather than shipped. You need your own copy of the game.
+Licensed under the **GNU GPL v3 or later** (see `LICENSE`). NVIDIA DLSS, DLSS 5 and Streamline, AMD FidelityFX, Intel XeSS, Microsoft's Agility SDK and runtime, and SDL belong to their owners and are under their own licences; the package ships them unmodified as those licences allow (`THIRD-PARTY.txt`). You need your own copy of the game.

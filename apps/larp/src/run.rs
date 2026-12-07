@@ -129,6 +129,7 @@ pub fn run(
     //   LARP_PROMPTS=xbox: keep stock Xbox prompts
     {
         let prompts_env = std::env::var("LARP_PROMPTS").ok();
+        let bound = larp_hle::modules::gameinput::bound_prompt_keys();
         let env_lc = prompts_env.as_deref().map(|s| s.trim().to_ascii_lowercase());
         let style = match env_lc.as_deref() {
             Some("xbox") => None,
@@ -137,8 +138,18 @@ pub fn run(
             _ if larp_hle::modules::gameinput::playstation_pad_present() => {
                 Some(larp_game::prompts::Style::PlayStation)
             }
+            // Auto with mouse and keyboard on: the keys bindings.ini binds.
+            _ if bound.is_some() => Some(larp_game::prompts::Style::KeyCaps),
             _ => None,
         };
+        // Key caps name the keys bindings.ini binds (F for Interact), not the stand-in pad's.
+        if style == Some(larp_game::prompts::Style::KeyCaps)
+            && let Some(keys) = bound
+        {
+            let n = keys.iter().filter(|(_, k)| !k.is_empty()).count();
+            larp_game::prompts::use_bound_keys(keys);
+            println!("prompts        key caps from bindings.ini ({n} controls bound)");
+        }
         if let Some(style) = style {
             let label = match style {
                 larp_game::prompts::Style::PlayStation => "PlayStation symbols",

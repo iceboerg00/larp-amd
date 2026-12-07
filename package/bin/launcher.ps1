@@ -284,7 +284,7 @@ $script:page.Controls.Add($out)
 function Update-Status {
     $dir = Get-GameDir
     $useDir.Enabled = $true
-    $status['streamline'].Text = if (Test-Streamline) { 'Downloaded (bin\streamline)' } elseif ($isNvidia) { 'Not downloaded: frame generation goes through NGX' } else { 'Not needed (no NVIDIA card)' }
+    $status['streamline'].Text = if (Test-Streamline) { 'In the package (bin\streamline)' } elseif ($isNvidia) { 'Missing: download it (frame generation goes through NGX meanwhile)' } else { 'Not needed (no NVIDIA card)' }
     $bStream.Enabled = $isNvidia -and -not (Test-Streamline)
     if ($isNvidia) {
         $mb = Get-ShaderHeapMb
@@ -372,8 +372,8 @@ Add-Choice 'precompile' 'Precompile before start' $onOff 'on' 'Before the game s
 
 Start-Column 570
 Add-Heading 'Frame generation and latency'
-Add-Choice 'xess_fg' 'Intel XeSS frame generation' @(@('Off (use F10''s DLSS or FSR)', 'off'), @('XeSS 2x', '2'), @('XeSS 3x', '3'), @('XeSS 4x', '4')) 'off' 'Intel''s frame generation; runs on any card and is the best choice on Intel Arc. It takes the place of the frame generation chosen in F10. The first start downloads Intel''s files (77 MB).' | Out-Null
-Add-Choice 'streamline' 'NVIDIA Streamline' @(@('Off: DLSS frame generation through NGX (default)', 'off'), @('On: through Streamline', 'on')) 'off' 'How DLSS frame generation runs. Off (default): through NGX, 2x to 4x on RTX 50, the tested path. On: through NVIDIA''s Streamline (download it on the Setup tab); it turns Reflex on while it runs, as it needs it. Try it if NGX frame generation paces badly. Needs an NVIDIA card (ignored on others).' | Out-Null
+Add-Choice 'xess_fg' 'Intel XeSS frame generation' @(@('Off (use F10''s DLSS or FSR)', 'off'), @('XeSS 2x', '2'), @('XeSS 3x', '3'), @('XeSS 4x', '4')) 'off' 'Intel''s frame generation; runs on any card and is the best choice on Intel Arc. It takes the place of the frame generation chosen in F10. Intel''s files are in the package (bin\xess); a package without them downloads them at the first start (77 MB).' | Out-Null
+Add-Choice 'streamline' 'NVIDIA Streamline' @(@('Off: DLSS frame generation through NGX (default)', 'off'), @('On: through Streamline', 'on')) 'off' 'How DLSS frame generation runs. Off (default): through NGX, 2x to 4x on RTX 50, the tested path. On: through NVIDIA''s Streamline (in the package, bin\streamline); it turns Reflex on while it runs, as it needs it. Try it if NGX frame generation paces badly. Needs an NVIDIA card (ignored on others).' | Out-Null
 Add-Choice 'fg_proxy' 'FSR frame generation pacing' @(@('AMD swap chain (no ghosting)', 'on'), @('larp (more frames, some ghosting)', 'off')) 'on' 'How FSR frame generation''s frames are paced: through AMD''s own swap chain (smooth, no ghosting) or by larp (a few frames more, some ghosting at low frame rates). Any card.' | Out-Null
 Add-Choice 'fsr_fg_version' 'FSR frame generation version' @(@('Auto (newest)', 'default'), @('3.1', '3.1'), @('4.0', '4.0')) 'default' 'Which FSR frame generation runs. Auto takes the newest the card offers. An RX 9000 whose picture goes black with frame generation on: try 3.1.' | Out-Null
 $script:y += 8
@@ -385,6 +385,7 @@ Add-Label 'The upscaler (DLSS, DLAA, Ray Reconstruction, FSR), its mode and shar
 $script:page = New-Page 'In-game (F10)'
 $notHere = @('resolution', 'borderless', 'vehicle_camera', 'vram_limit', 'profile_quality', 'language')
 $visualDir = Join-Path $presetDir 'visual'
+$presetRows = @('quality_preset', 'rt_preset')
 Start-Column 0
 if ($gameRows.Count -eq 0) {
     Add-Label 'The game writes its settings file at its first start: start it once and these show the same settings as its F10 menu (upscaler, frame generation, quality).' 12 10 1100 $true | Out-Null
@@ -407,7 +408,8 @@ if ($gameRows.Count -eq 0) {
         if ($vp.SelectedIndex -le 0) { return }
         $file = Join-Path $visualDir ($vp.SelectedItem + '.ini')
         foreach ($line in [IO.File]::ReadAllLines($file)) {
-            if ($line -match '^\s*([a-z0-9_]+)\s*=\s*(.*?)\s*$' -and $gameChoices.Contains($Matches[1])) { Set-GameChoice $Matches[1] $Matches[2] }
+            # (Not the two presets: set, they would put every row they cover to one level.)
+            if ($line -match '^\s*([a-z0-9_]+)\s*=\s*(.*?)\s*$' -and $gameChoices.Contains($Matches[1]) -and $Matches[1] -notin $presetRows) { Set-GameChoice $Matches[1] $Matches[2] }
         }
     })
     $saveVp = New-Object System.Windows.Forms.Button
@@ -423,7 +425,7 @@ if ($gameRows.Count -eq 0) {
         New-Item -ItemType Directory -Force $visualDir | Out-Null
         $out = [System.Collections.Generic.List[string]]::new()
         $out.Add("; Visual preset '$name' (the launcher's In-game tab), $(Get-Date -Format 'yyyy-MM-dd HH:mm')")
-        foreach ($k in $gameChoices.Keys) { if ($k -notin $notHere) { $out.Add("$k = $(Get-GameChoice $k)") } }
+        foreach ($k in $gameChoices.Keys) { if ($k -notin $notHere -and $k -notin $presetRows) { $out.Add("$k = $(Get-GameChoice $k)") } }
         [IO.File]::WriteAllLines((Join-Path $visualDir "$name.ini"), $out)
         Update-VisualList
     })
@@ -487,7 +489,7 @@ foreach ($z in @(@('3840x2160 (16:9)', '3840x2160'), @('2560x1440 (16:9)', '2560
     @('1920x1200 (16:10)', '1920x1200'), @('2560x1600 (16:10)', '2560x1600'), @('2880x1800 (16:10)', '2880x1800'), @('3840x2400 (16:10)', '3840x2400'))) { $gs += , $z }
 Add-GameChoice 'resolution' 'Output resolution' $gs 'The ultrawide fix: 21:9 and 32:9 fill the screen (no black bars, wider view); menus and the HUD stay 16:9 in the middle. Series X only. Shared with F10 (a change there needs a restart).' | Out-Null
 Add-GameChoice 'borderless' 'Borderless fullscreen' @(@('The game''s setting (Alt+Enter)', 'default'), @('On', 'on'), @('Off (window)', 'off')) 'A window that covers the whole screen: switching away is instant and G-Sync/FreeSync still works. Off: a normal window. Shared with F10.' | Out-Null
-Add-Choice 'prompts' 'Button prompts' @(@('Auto (PlayStation when a DualSense/DS4 is in)', 'auto'), @('Xbox', 'xbox'), @('PlayStation', 'playstation'), @('Keyboard keys', 'keys')) 'auto' 'Which buttons the game''s hints show.' | Out-Null
+Add-Choice 'prompts' 'Button prompts' @(@('Auto (your keys with mouse and keyboard on, else the pad''s)', 'auto'), @('Xbox', 'xbox'), @('PlayStation', 'playstation'), @('Keyboard keys', 'keys')) 'auto' 'Which buttons the game''s hints show. Keyboard keys are the ones bound on the Controls tab (Interact shows F if F is bound to it). Auto: your keys while mouse and keyboard is on, PlayStation symbols when a DualSense/DS4 is in, else Xbox.' | Out-Null
 Start-Column 570
 Add-Heading 'Camera'
 Add-GameChoice 'vehicle_camera' 'Driving camera' @(@('The game''s own', 'default'), @('Auto (re-centres 1.5 s after the mouse)', 'auto'), @('Never re-centre', 'off'), @('The game''s own (on)', 'on')) 'Gimzzy''s auto-centre, for mouse players. Game build 1.0.2.1. Shared with F10.' | Out-Null

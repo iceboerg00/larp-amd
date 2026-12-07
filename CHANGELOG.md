@@ -28,6 +28,11 @@ Sources of every port: `CREDITS.md`.
   Magalhães via larp-dilih 1.2.2); ray-traced sun shadows at Medium at least, soft shadows Low by default.
 - DLSS frame generation over Streamline (AMD's swap chain no longer wrapped over Streamline's; Reflex on).
 - F10 scroll stutter over HDR; settings fixed by the launcher's environment variables are editable in F10.
+- Key-cap prompts name the keys of `bindings.ini` (they named the stand-in pad's, Y for Interact); with mouse
+  and keyboard on, `prompts = auto` shows key caps.
+
+### Changed
+- Every package ships every DLL it uses: Streamline, Intel XeSS and DLSS 5's model too (`THIRD-PARTY.txt`).
 
 ## [2026.12.06-amd-4.3-test1] – 2026-12-06 (pre-release)
 

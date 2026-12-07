@@ -1,9 +1,9 @@
 # The setup steps, shared by the launcher's Setup tab (launcher.ps1) and configure.cmd (configure.ps1):
 #
 #   Set-GameDir        names the game's folder (the one holding game_scarlett_master.exe) in game-dir.txt
-#   Get-Streamline     NVIDIA's Streamline SDK into bin\streamline (DLSS frame generation through Streamline);
-#                      NVIDIA's licence does not let the package ship it, so it is downloaded from NVIDIA's
-#                      GitHub releases and its signature checked
+#   Get-Streamline     NVIDIA's Streamline SDK into bin\streamline (DLSS frame generation through Streamline).
+#                      Release packages ship it; this downloads it from NVIDIA's GitHub releases (signature
+#                      checked) where it is missing (a package made without the runtime DLLs)
 #   Set-ShaderHeap     NVIDIA's shader heap for larp.exe (larp.exe nv-profile; one administrator prompt):
 #                      512 MiB by default, which fills once the ray tracing and compute pipelines load and ends
 #                      in Device Removed (0x887A0005)

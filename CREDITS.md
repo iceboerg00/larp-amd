@@ -47,20 +47,23 @@ Built from source (see `Cargo.lock` for every crate and version):
 | `tracing`, `tracing-subscriber`, `clap`, `anyhow`, `thiserror`, `memchr`, `walkdir` | MIT / Apache-2.0 | Logging, command line, errors |
 | Tracy client (`larp-tracy`, optional) | BSD-3-Clause | Profiling builds only |
 
-Shipped in the package as binaries (`larp-runtime.zip`, pinned in `package/runtime.sha256`), each under its
-maker's licence and redistributable with an application:
+Shipped in every package as binaries (`larp-runtime.zip`, pinned in `package/runtime.sha256`; XeSS from
+Intel's release, pinned by SHA-256), each under its maker's licence and redistributable with an application:
 
 | Files | From | Version |
 |---|---|---|
 | `bin/D3D12/D3D12Core.dll`, `d3d12SDKLayers.dll` | Microsoft DirectX 12 Agility SDK | 1.620.2 |
 | `bin/dlss/nvngx_dlss.dll`, `nvngx_dlssd.dll`, `nvngx_dlssg.dll` | NVIDIA DLSS (Super Resolution, Ray Reconstruction, Frame Generation) | 310.9.16 |
 | `bin/fsr/amd_fidelityfx_*_dx12.dll` | AMD FidelityFX SDK (loader 2.3, upscaler 4.1.2, frame generation 4.0.2) | build 4555 |
+| `bin/dlssnr/standard/nvngx_dlssnr.dll` | NVIDIA DLSS 5 neural rendering model (as in RTX Remix) | 310.x |
+| `bin/streamline/sl.*.dll`, `nvngx_dlssg.dll` | NVIDIA Streamline SDK | 2.14.16 |
+| `bin/xess/libxess_fg.dll`, `libxell.dll` | Intel XeSS SDK (frame generation, XeLL), downloaded by the build from Intel's release | 3.0.2 |
 | `bin/SDL3.dll` | SDL 3 (zlib licence) | 3.4.20 |
 | `bin/msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` | Microsoft Visual C++ runtime | 14.50.35719 |
 
-Downloaded by the launcher from their makers, not shipped (their licences do not allow it here): NVIDIA
-Streamline SDK (signature checked), Intel XeSS SDK 3.0.2 (SHA-256 checked). The DLSS 5 model
-(`nvngx_dlssnr.dll`) is added by the user from their own copy.
+All are the makers' unmodified files, listed with their licences in the package's `THIRD-PARTY.txt`. Not
+shipped: the community FP16 build of the DLSS 5 model for older cards (a modified build); users add it
+with the launcher's *Add DLSS 5 model...*.
 
 Built with: Rust (version pinned in `rust-toolchain.toml`), the MSVC toolchain, and Microsoft's DirectX
 Shader Compiler (`dxc`, from the Windows SDK) for `shaders/replace`.

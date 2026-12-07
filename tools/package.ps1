@@ -65,10 +65,34 @@ try {
         $name = "$name-no-runtime"
     }
 
+    # Intel XeSS frame generation: Intel's own SDK release, pinned by its SHA-256 (as launch.ps1 fetches it),
+    # its two DLLs and its licence into bin\xess.
+    $xessUrl = 'https://github.com/intel/xess/releases/download/v3.0.2/XeSS_SDK_3.0.2.zip'
+    $xessSha = '88b8a373f30e33f3558a77a93e634f11b8132fc3047ea1a8edeead32b8471990'
+    $xessZip = Join-Path $stage 'xess.zip'
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $ProgressPreference = 'SilentlyContinue'
+        Invoke-WebRequest $xessUrl -OutFile $xessZip -UseBasicParsing -TimeoutSec 900
+        $got = (Get-FileHash -LiteralPath $xessZip -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($got -ne $xessSha) { throw "the XeSS download is not Intel's file (sha256 $got)" }
+        $x = Join-Path $stage 'xess'
+        Expand-Archive -LiteralPath $xessZip -DestinationPath $x -Force
+        $xdir = Join-Path $bin 'xess'
+        New-Item -ItemType Directory -Force $xdir | Out-Null
+        foreach ($f in 'libxess_fg.dll', 'libxell.dll') { Copy-Item -LiteralPath (Join-Path $x "bin\$f") $xdir -Force }
+        Copy-Item -LiteralPath (Join-Path $x 'LICENSE.txt') (Join-Path $xdir 'LICENSE-XeSS.txt') -Force
+        $withXess = $true
+    } catch {
+        Write-Warning "Intel XeSS not added ($($_.Exception.Message)): the launcher downloads it at the first start with XeSS on"
+        $withXess = $false
+    }
+
     $commit = (git rev-parse --short HEAD 2>$null)
     Set-Content -LiteralPath (Join-Path $dir 'BUILD.txt') -Encoding ascii -Value @(
         "larp-frontier $Version, commit $commit, built $(Get-Date -Format 'yyyy-MM-dd HH:mm') UTC$(if ($env:GITHUB_ACTIONS) { ' by GitHub Actions' })",
-        "bin\larp.exe and bin\shader-replace from the same build; runtime DLLs: $(if ($withRuntime) { 'larp-runtime.zip (package\runtime.sha256)' } else { 'not included' })"
+        "bin\larp.exe and bin\shader-replace from the same build; runtime DLLs: $(if ($withRuntime) { 'larp-runtime.zip (package\runtime.sha256)' } else { 'not included' }); Intel XeSS: $(if ($withXess) { 'SDK 3.0.2' } else { 'not included' })",
+        'Third-party software and its licences: THIRD-PARTY.txt'
     )
 
     $zip = Join-Path $Out "$name.zip"

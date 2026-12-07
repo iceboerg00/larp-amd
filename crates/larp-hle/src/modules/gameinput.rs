@@ -46,6 +46,12 @@ pub fn playstation_pad_present() -> bool {
     playstation::present()
 }
 
+/// The keys `bindings.ini` binds to each pad control, for the key-cap prompts; `None` with
+/// mouse and keyboard off.
+pub fn bound_prompt_keys() -> Option<Vec<(larp_core::pad::PadControl, Vec<u8>)>> {
+    mnk::prompt_keys()
+}
+
 /// Installs the DualSense adaptive-trigger hook when `LARP_DS_TRIGGERS=1` is set.
 pub fn install_dualsense_triggers() {
     playstation::install_hook();

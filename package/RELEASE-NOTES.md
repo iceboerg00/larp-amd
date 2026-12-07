@@ -24,12 +24,13 @@ This is [iceboerg00/larp-amd v2026.12.06-amd-4.5](https://github.com/iceboerg00/
 - Blocky shadow tiles on NVIDIA (tiled shadow programs translated whole; PR #432 by Bruno Magalhães via larp-dilih 1.2.2); sun shadow floor and soft shadows at Low by default.
 - DLSS frame generation showing nothing with Streamline on (AMD's swap chain was wrapped over Streamline's; Reflex now on while DLSS-G runs).
 - F10 menu stutter while scrolling over HDR.
+- Keyboard prompts name the keys of `bindings.ini` (Interact shows F, not Y); with mouse and keyboard on, *auto* prompts show your keys.
 - Settings the launcher used to fix with environment variables can be changed in F10 again.
 
 ## Notes
 - The first start translates all shaders again (a few minutes; longer on AMD).
 - The game's ray-tracing and quality levels above the console's are untested; Ultra reflections can show corruption.
-- Streamline and XeSS are not shipped (their licences), they download on first use.
+- Every DLL the build uses ships in the package: DirectX 12 Agility SDK and the MSVC runtime (Microsoft), DLSS, DLSS 5's model and Streamline (NVIDIA), FidelityFX (AMD), XeSS (Intel), SDL3. See `THIRD-PARTY.txt`.
 
 ## Files
 - `larp-frontier-<version>.zip`: the package you play with.

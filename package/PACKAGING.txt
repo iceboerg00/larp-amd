@@ -2,6 +2,7 @@ The scripts of the release package. tools\package.ps1 makes the package (the Git
 this folder (without PACKAGING.txt, RELEASE-NOTES.md and runtime.sha256), plus bin\larp.exe and
 bin\shader-replace\ of the same build (target\release\larp.exe, target\shader-replace\), plus the runtime DLLs
 of larp-runtime.zip, each checked against runtime.sha256: bin\D3D12\ (Agility SDK), bin\dlss\ (nvngx_dlss.dll,
-nvngx_dlssd.dll, nvngx_dlssg.dll), bin\fsr\ (AMD FidelityFX dx12 DLLs), SDL3.dll and the MSVC runtime DLLs.
-tools\make-runtime-zip.ps1 makes larp-runtime.zip from an install. Not shipped: bin\streamline, bin\xess
-(downloaded by the launcher), bin\dlssnr (added by the user).
+nvngx_dlssd.dll, nvngx_dlssg.dll), bin\dlssnr\standard\ (DLSS 5 model), bin\streamline\ (Streamline SDK),
+bin\fsr\ (AMD FidelityFX dx12 DLLs), SDL3.dll and the MSVC runtime DLLs; and bin\xess\ from Intel's XeSS SDK
+release (SHA-256 pinned in tools\package.ps1). tools\make-runtime-zip.ps1 makes larp-runtime.zip from an
+install. THIRD-PARTY.txt (shipped) lists them and their licences.

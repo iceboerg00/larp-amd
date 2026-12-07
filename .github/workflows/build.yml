@@ -2,10 +2,12 @@
 # (tools/package.ps1) and keeps it as the run's artifact. A pushed tag v* also publishes a GitHub
 # release with the package, the source zip and SHA256SUMS.txt, its text from package/RELEASE-NOTES.md.
 #
-# The runtime DLLs (Agility SDK, DLSS, FidelityFX, SDL3, MSVC runtime) are not in the repository:
+# The runtime DLLs (Agility SDK, DLSS and DLSS 5's model, Streamline, FidelityFX, SDL3, MSVC runtime) are
+# not in the repository:
 # the package takes them from larp-runtime.zip on this repository's release named "runtime"
 # (tools/make-runtime-zip.ps1), each checked against package/runtime.sha256. Without that release
-# the build still runs and the package is named ...-no-runtime.zip.
+# the build still runs and the package is named ...-no-runtime.zip. Intel XeSS is downloaded from Intel's
+# release by tools/package.ps1 (SHA-256 pinned).
 name: build
 
 on:
