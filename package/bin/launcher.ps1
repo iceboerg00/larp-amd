@@ -107,6 +107,7 @@ function New-Page([string]$text) {
     $p
 }
 $script:page = $null
+$techStatus = $null
 $script:y = 12
 $script:col = 0      # left position of the current column of choices
 $choices = [ordered]@{}   # options.ini key -> its ComboBox (items in .Tag)
@@ -127,16 +128,9 @@ function Add-Heading([string]$text) {
 }
 # A choice for options.ini's `key`: items are @(label, value). A value in options.ini that is not among
 # them (shader hashes, a number) is kept as a "Custom" item.
-# The fixes made for one maker's cards: shown to all, changeable for the card here, greyed out for
-# the others until "Change the fixes for other cards too" is ticked (Card fixes tab).
-$otherCard = [System.Collections.Generic.List[object]]::new()
-function Test-ForCard([string]$for) {
-    switch ($for) { 'amd' { $isAmd } 'nvidia' { $isNvidia } 'intel' { $isIntel } default { $true } }
-}
 # A choice for options.ini's `key`: items are @(label, value). A value in options.ini that is not among
-# them (shader hashes, a number) is kept as a "Custom" item. $for: 'amd', 'nvidia' or 'intel' for a fix
-# made for that maker's cards.
-function Add-Choice([string]$key, [string]$label, [object[]]$items, [string]$fallback, [string]$hint, [string]$for = '') {
+# them (shader hashes, a number) is kept as a "Custom" item. (Each maker's options are on its own tab.)
+function Add-Choice([string]$key, [string]$label, [object[]]$items, [string]$fallback, [string]$hint) {
     $value = Get-Opt $key $fallback
     $list = [System.Collections.Generic.List[object]]::new()
     foreach ($i in $items) { $list.Add($i) }
@@ -152,12 +146,6 @@ function Add-Choice([string]$key, [string]$label, [object[]]$items, [string]$fal
     $c.SelectedIndex = [Math]::Max(0, $at)
     $c.Tag = $list
     $script:page.Controls.Add($c)
-    if ($for -and -not (Test-ForCard $for)) {
-        $c.Enabled = $false
-        $otherCard.Add($c)
-        $who = @{ amd = 'AMD Radeon'; nvidia = 'NVIDIA GeForce'; intel = 'Intel Arc' }[$for]
-        $hint = "[For $who cards, not yours] " + $hint
-    }
     if ($hint) {
         Add-Label $hint ($script:y + 27) ($script:col + 10) 525 $true 46 | Out-Null
         $script:y += 76
@@ -376,19 +364,44 @@ Add-Choice 'darner_mouse' 'Mouse and keyboard' @(@('Off (gamepad)', 'off'), @('O
 Add-Choice 'precompile' 'Precompile before start' $onOff 'on' 'Before the game starts, builds the shaders earlier runs used (only after an update or a change of option), so they are not built while you play. Off: they are built at the first loading screen instead.' | Out-Null
 
 Start-Column 570
-Add-Heading 'Frame generation and latency'
-Add-Choice 'xess_fg' 'Intel XeSS frame generation' @(@('Off (use F10''s DLSS or FSR)', 'off'), @('XeSS 2x', '2'), @('XeSS 3x', '3'), @('XeSS 4x', '4')) 'off' 'Intel''s frame generation; runs on any card and is the best choice on Intel Arc. It takes the place of the frame generation chosen in F10. Intel''s files are in the package (bin\xess); a package without them downloads them at the first start (77 MB).' | Out-Null
-Add-Choice 'streamline' 'NVIDIA Streamline' @(@('Off: DLSS frame generation through NGX (default)', 'off'), @('On: through Streamline', 'on')) 'off' 'How DLSS frame generation runs. Off (default): through NGX, 2x to 4x on RTX 50, the tested path. On: through NVIDIA''s Streamline (in the package, bin\streamline); it turns Reflex on while it runs, as it needs it. Try it if NGX frame generation paces badly. Needs an NVIDIA card (ignored on others).' | Out-Null
-Add-Choice 'fg_proxy' 'FSR frame generation pacing' @(@('AMD swap chain (no ghosting)', 'on'), @('larp (more frames, some ghosting)', 'off')) 'on' 'How FSR frame generation''s frames are paced: through AMD''s own swap chain (smooth, no ghosting) or by larp (a few frames more, some ghosting at low frame rates). Only while FSR generates the frames: where DLSS generates them (F10, the default on NVIDIA) AMD''s swap chain is left out, so the two do not both pace the frames.' | Out-Null
-Add-Choice 'fsr_fg_version' 'FSR frame generation version' @(@('Auto (newest)', 'default'), @('3.1', '3.1'), @('4.0', '4.0')) 'default' 'Which FSR frame generation runs. Auto takes the newest the card offers. An RX 9000 whose picture goes black with frame generation on: try 3.1.' | Out-Null
-$script:y += 8
-Add-Label 'The upscaler (DLSS, DLAA, Ray Reconstruction, FSR), its mode and sharpening, frame generation (DLSS or FSR, 2x to 4x), Reflex, Anti-Lag 2 and the game''s frame rate are on the In-game tab: the same settings as the F10 menu, which can change them while you play. F9 shows frame rate and memory. F7 first person.' $script:y 580 540 $true 64 | Out-Null
+Add-Heading 'Upscaling and frame generation (every card)'
+# The rows of the game's settings that are no maker's own; the makers' own are on their tabs.
+function Get-RowItems([string]$key) {
+    $r = Get-GameRow $key
+    if (-not $r) { return $null }
+    $items = [System.Collections.Generic.List[object]]::new()
+    foreach ($v in $r.Items) { $items.Add(@($(if ($v -eq 'default') { 'Default (the game''s)' } else { $v }), $v)) }
+    if ($items.Count -eq 0) { $items.Add(@('Default (the game''s)', 'default')) }
+    , $items.ToArray()
+}
+# A row of the game's settings with its own label and about text (shared with F10).
+function Add-RowChoice([string]$key, [string]$hint = '') {
+    $r = Get-GameRow $key
+    if (-not $r) { return }
+    if (-not $hint) { $hint = $r.About }
+    Add-GameChoice $key $r.Label (Get-RowItems $key) $hint | Out-Null
+}
+if ($gameRows.Count -eq 0) {
+    Add-Label 'Start the game once: it writes its settings file, and the upscaler and frame generation rows show here and on the NVIDIA, AMD and Intel tabs.' $script:y 580 540 $true 46 | Out-Null
+    $script:y += 54
+} else {
+    $techStatus = Add-Label '' $script:y 580 540 $false 40
+    $techStatus.Font = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold)
+    $script:y += 44
+    Add-RowChoice 'upscaler_mode' 'Render size while DLSS or FSR upscales: quality 0.667 of the output per side, balanced 0.58, performance 0.5, ultra performance 0.333. Ray Reconstruction has its own on the NVIDIA tab.'
+    Add-RowChoice 'upscaler_sharpening' 'Sharpening of the upscaled picture: FSR''s own under FSR, NVIDIA Image Scaling under DLSS.'
+    Add-RowChoice 'frame_generation' 'Pictures generated between the game''s frames (2x to 4x; FSR makes one). Which maker''s generator makes them: its tab (NVIDIA or AMD). Needs DLSS or FSR upscaling.'
+}
+$script:y += 4
+Add-Label 'Which upscaler and frame generator run, and each maker''s own options and fixes, are on the NVIDIA, AMD and Intel tabs. The rest of the F10 menu is on the In-game tab. F9 shows frame rate and memory; F7 first person.' $script:y 580 540 $true 48 | Out-Null
 
 # ================= In-game (F10) =================
 # The game's settings as F10 shows them, read from data\7952987A\settings.ini: the upscaler and its modes,
 # frame generation and its multiplier, Reflex, Anti-Lag 2, the frame rate and the quality options.
 $script:page = New-Page 'In-game (F10)'
-$notHere = @('resolution', 'borderless', 'vehicle_camera', 'vram_limit', 'profile_quality', 'language')
+$notSaved = @('resolution', 'borderless', 'vehicle_camera', 'vram_limit', 'profile_quality', 'language')
+$notHere = @('resolution', 'borderless', 'vehicle_camera', 'vram_limit', 'profile_quality', 'language',
+    'upscaler', 'upscaler_mode', 'upscaler_sharpening', 'frame_generation', 'frame_generator', 'rr_mode', 'rr_preset', 'reflex', 'antilag2')
 $visualDir = Join-Path $presetDir 'visual'
 $presetRows = @('quality_preset', 'rt_preset')
 Start-Column 0
@@ -422,6 +435,7 @@ if ($gameRows.Count -eq 0) {
             # (Not the two presets: set, they would put every row they cover to one level.)
             if ($line -match '^\s*([a-z0-9_]+)\s*=\s*(.*?)\s*$' -and $gameChoices.Contains($Matches[1]) -and $Matches[1] -notin $presetRows) { Set-GameChoice $Matches[1] $Matches[2] }
         }
+        Sync-MakerPicks
     })
     $saveVp = New-Object System.Windows.Forms.Button
     $saveVp.Text = 'Save as preset...'
@@ -436,11 +450,12 @@ if ($gameRows.Count -eq 0) {
         New-Item -ItemType Directory -Force $visualDir | Out-Null
         $out = [System.Collections.Generic.List[string]]::new()
         $out.Add("; Visual preset '$name' (the launcher's In-game tab), $(Get-Date -Format 'yyyy-MM-dd HH:mm')")
-        foreach ($k in $gameChoices.Keys) { if ($k -notin $notHere -and $k -notin $presetRows) { $out.Add("$k = $(Get-GameChoice $k)") } }
+        # (The upscaler and frame generation rows, now on the Game and makers' tabs, are saved too.)
+        foreach ($k in $gameChoices.Keys) { if ($k -notin $notSaved -and $k -notin $presetRows) { $out.Add("$k = $(Get-GameChoice $k)") } }
         [IO.File]::WriteAllLines((Join-Path $visualDir "$name.ini"), $out)
         Update-VisualList
     })
-    Add-Label 'Saves every row of this tab under a name; choosing one puts its values back (then Save or Start).' 56 685 440 $true | Out-Null
+    Add-Label 'Saves every row of this tab, the upscaler and frame generation under a name; choosing one puts its values back (then Save or Start).' 56 685 440 $true | Out-Null
 
     $sections = @(@('picture', 0, 'Picture (effect checked in the game''s code)'), @('ray_tracing', 0, 'Ray tracing (and the shadows, reflections and lighting it may drive)'), @('untested', 570, 'Quality (the game reads them; the effect on a PC is untested)'))
     foreach ($sec in $sections) {
@@ -524,24 +539,7 @@ function Update-Ultra {
 $choices['resolution'].Add_SelectedIndexChanged({ Update-Ultra })
 $gameChoices['resolution'].Add_SelectedIndexChanged({ Update-Ultra })
 $cConsole.Add_SelectedIndexChanged({ Update-Ultra })
-
-# ================= Picture =================
-$script:page = New-Page 'Picture'
-Start-Column 0
-Add-Heading 'DLSS'
-Add-Choice 'dlss_preset' 'DLSS model preset' @(@('Default (M)', 'default'), @('K (transformer, best quality)', 'k'), @('J (less ghosting, more flicker)', 'j'), @('L (sharper, costlier)', 'l'), @('M (fast transformer)', 'm')) 'default' 'Which DLSS Super Resolution model runs (NVIDIA''s presets). K is NVIDIA''s quality default, M its Performance default, L its Ultra Performance one. Ray Reconstruction''s preset is in F10.' | Out-Null
-Add-Heading 'DLSS 5: 3D-Guided Neural Rendering'
-Add-Choice 'dlss_nr' 'Neural rendering' @(@('Off', 'off'), @('On', 'on')) 'off' 'NVIDIA''s DLSS 5 model re-lights and re-shades each frame after DLSS (photoreal lighting and materials). Needs DLSS (or DLAA) as the upscaler in F10 and the model added on the Setup tab. RTX 50 by NVIDIA''s word; the FP16 build is for older RTX cards. Costs a lot of GPU time; untested in larp.' | Out-Null
-Add-Choice 'dlss_nr_build' 'Model build' @(@('Standard (RTX 50)', 'standard'), @('FP16 (older RTX cards)', 'fp16')) 'standard' '' | Out-Null
-Add-Choice 'dlss_nr_intensity' 'Intensity' @(@('1.0 (full)', '1.0'), @('0.75', '0.75'), @('0.5', '0.5'), @('0.25', '0.25')) '1.0' 'How much of the model''s picture is shown over the game''s.' | Out-Null
-Add-Choice 'dlss_nr_structure' 'Structure' @(@('0.7 (RTX Remix''s)', '0.7'), @('1.0', '1.0'), @('0.5', '0.5'), @('0.3', '0.3'), @('0', '0')) '0.7' 'How much surface detail and material structure the model adds.' | Out-Null
-Add-Choice 'dlss_nr_tone' 'Tone' @(@('0.3 (RTX Remix''s)', '0.3'), @('0.5', '0.5'), @('0.7', '0.7'), @('0.1', '0.1'), @('0', '0')) '0.3' 'How much the model changes local lighting and tone.' | Out-Null
-Start-Column 570
-Add-Heading 'DLSS 5 (more)'
-Add-Choice 'dlss_nr_skin' 'Characters' @(@('0.5 (RTX Remix''s)', '0.5'), @('0.3', '0.3'), @('0.7', '0.7'), @('1.0', '1.0'), @('0 (leave faces alone)', '0')) '0.5' 'Structure strength on the characters the model finds (with Auto mask).' | Out-Null
-Add-Choice 'dlss_nr_automask' 'Auto mask' $onOff 'on' 'The model finds characters itself and treats them apart.' | Out-Null
-Add-Choice 'dlss_nr_model' 'Look' @(@('Model A', 'a'), @('Model B', 'b'), @('Model C', 'c')) 'a' 'NVIDIA''s three appearance models (RTX Remix''s Model A to C).' | Out-Null
-Add-Choice 'dlss_nr_network' 'Network' @(@('B: lighter (RTX Remix''s)', 'b'), @('A: full', 'a')) 'b' 'The network size: B costs less GPU time.' | Out-Null
+$script:col = 570; $script:y = $ultra.Top + 66
 Add-Heading 'HDR'
 Add-Choice 'hdr' 'HDR10 output' @(@('Off (SDR)', 'off'), @('On', 'on')) 'off' 'Presents in HDR10 when Windows'' HDR is on for the monitor. Only then does the game offer its own HDR mode and HDR menu (in its Display settings). Off: SDR, as before.' | Out-Null
 Add-Choice 'hdr_paper_white' 'Menu and HUD brightness' @(@('150 nits', '150'), @('100 nits', '100'), @('200 nits', '200'), @('250 nits', '250'), @('300 nits', '300')) '150' 'The brightness of the menus, HUD and larp''s panels over HDR (paper white).' | Out-Null
@@ -572,32 +570,161 @@ Add-Choice 'opt_list_reuse' 'Command list reuse' $onOff 'on' '' | Out-Null
 Add-Choice 'opt_release_held' 'Release held memory' $onOff 'on' '' | Out-Null
 Add-Choice 'opt_window_clip' 'Clip GPU-owned windows' $onOff 'on' 'CPU reads of memory only the GPU writes are cut short instead of copied.' | Out-Null
 
-# ================= Card fixes =================
-$script:page = New-Page 'Card fixes'
-Start-Column 0
-$who = if ($isNvidia) { 'an NVIDIA card' } elseif ($isAmd) { 'an AMD card' } elseif ($isIntel) { 'an Intel card' } else { 'a card larp does not know' }
-Add-Label "Fixes made for one maker's cards. This PC has $who ($gpu): the others' fixes are greyed out, as they do nothing useful here and some cost hours of shader building. ""Default"" already turns on what your card needs: change one only to fix a problem, one at a time." 8 10 1110 $true 34 | Out-Null
-$otherBox = New-Object System.Windows.Forms.CheckBox
-$otherBox.Text = 'Change the fixes for other cards too'
-$otherBox.Location = New-Object System.Drawing.Point(10, 44); $otherBox.Size = New-Object System.Drawing.Size(300, 22)
-$script:page.Controls.Add($otherBox)
-$script:y = 74
-Add-Heading 'AMD Radeon'
-Add-Choice 'heap_first_lane' 'RX 6000 world crash' @(@('Default (on for RX 6000)', 'default'), @('On', 'on'), @('Off', 'off')) 'default' 'RX 6000 (RDNA 2) crashing with "device removed" soon after entering the world: reads texture indices once a wave. Side effect: green water and lights; on RX 7000/9000 only the side effect. Rebuilds all shaders.' 'amd' | Out-Null
-Add-Choice 'heap_nonuniform' 'RX 6000 cutscene crash' @(@('Default (on for RX 6000)', 'default'), @('On', 'on'), @('Off', 'off'), @('Default + indirect light shader', 'default,3e7c51f5a390d0f0')) 'default' 'RX 6000 crashing at the first cutscene or on damage effects. If it still crashes after some minutes, add the indirect light shader. Rebuilds all shaders.' 'amd' | Out-Null
-Add-Choice 'no_live_quads' 'World-entry crash' @(@('Default (3 known shaders)', 'default'), @('Off', 'off'), @('All such shaders (hours)', 'all')) 'default' 'AMD crash 0x887A0006 on entering the world: the pixel shaders named in crash reports are translated in a safer form. All: every such shader, but the AMD driver then builds for hours at the first start.' 'amd' | Out-Null
-Add-Choice 'amd_leave_out' 'RX 9000 mission crashes' @(@('Default (RX 9000)', 'default'), @('Off (draw everything)', 'off'), @('On (also RX 7000)', 'on'), @('Default + second shader', 'default,4cc64e0e379e2541')) 'default' 'RX 9000 crashing in the gun shop, the boat mission and mission cutscenes: leaves out the one effect shader that crashes the driver (a small effect goes missing).' 'amd' | Out-Null
-Add-Choice 'wave_lanes' 'Shader wave width' @(@('Auto (the card''s widest)', 'default'), @('32 (as NVIDIA)', '32'), @('64', '64')) 'default' 'AMD cards run waves of 32 and 64. An RX 9000 whose picture stays black: try 32. Rebuilds all shaders (20 to 30 minutes).' 'amd' | Out-Null
-Add-Choice 'defer_discards' 'Deferred discards (test)' @(@('Off', 'off'), @('On (an hour of building)', 'on')) 'off' 'Another fix for the world-entry crash (upstream pull request 61), only to test; the AMD driver builds for over an hour.' 'amd' | Out-Null
+# ================= NVIDIA / AMD / Intel =================
+# Each maker's upscaler, frame generation and fixes on a tab of its own. All are available whatever the
+# card; a tab for another maker's cards says so, and warns once when it is opened.
+$mine = if ($isNvidia) { 'nvidia' } elseif ($isAmd) { 'amd' } elseif ($isIntel) { 'intel' } else { '' }
+$makerName = @{ nvidia = 'NVIDIA GeForce'; amd = 'AMD Radeon'; intel = 'Intel Arc' }
+$makerTabs = @{}
+function New-MakerPage([string]$maker, [string]$title) {
+    $script:page = New-Page $title
+    $makerTabs[$title] = $maker
+    Start-Column 0
+    if ($mine -and $maker -ne $mine) {
+        $w = Add-Label "These options are for $($makerName[$maker]) cards. This PC has $gpu ($($makerName[$mine])): most of them do nothing on it, and some (the fixes) cost long shader rebuilds or break the picture. Change them only to test." 8 10 1110 $false 36
+        $w.ForeColor = [System.Drawing.Color]::DarkRed
+        $w.Font = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold)
+        $script:y = 52
+    } elseif (-not $mine) {
+        Add-Label "larp could not tell which maker made this PC's card ($gpu): choose the tab of its maker." 8 10 1110 $true 20 | Out-Null
+        $script:y = 36
+    } else {
+        Add-Label "Your card: $gpu." 8 10 1110 $true 20 | Out-Null
+        $script:y = 36
+    }
+    $script:y
+}
+# The game's upscaler and frame generator rows, each one value for every maker: kept here, out of sight,
+# and chosen through each maker's tab (its own values, or "not this maker's").
+$makerPicks = [System.Collections.Generic.List[object]]::new()
+$script:syncing = $false
+foreach ($k in 'upscaler', 'frame_generator') {
+    $items = Get-RowItems $k
+    if (-not $items) { continue }
+    $r = Get-GameRow $k
+    $list = [System.Collections.Generic.List[object]]::new()
+    foreach ($i in $items) { $list.Add($i) }
+    $at = -1
+    for ($i = 0; $i -lt $list.Count; $i++) { if ($list[$i][1] -eq $r.Value) { $at = $i; break } }
+    if ($at -lt 0 -and $r.Value) { $list.Add(@("Custom: $($r.Value)", $r.Value)); $at = $list.Count - 1 }
+    $c = New-Object System.Windows.Forms.ComboBox
+    $c.DropDownStyle = 'DropDownList'
+    foreach ($i in $list) { [void]$c.Items.Add($i[0]) }
+    $c.SelectedIndex = [Math]::Max(0, $at)
+    $c.Tag = $list
+    $c.AccessibleName = $list[[Math]::Max(0, $at)][1]
+    $gameChoices[$k] = $c
+}
+function Sync-MakerPicks {
+    $script:syncing = $true
+    foreach ($m in $makerPicks) {
+        $v = Get-GameChoice $m.Key
+        $want = if ($v -in $m.Values) { $v } else { '__none' }
+        for ($i = 0; $i -lt $m.Combo.Tag.Count; $i++) { if ($m.Combo.Tag[$i][1] -eq $want) { $m.Combo.SelectedIndex = $i; break } }
+    }
+    $script:syncing = $false
+    Update-TechStatus
+}
+function Get-TechName([string]$key, [string]$v) {
+    $names = @{ dlss = 'NVIDIA DLSS (NVIDIA tab)'; 'dlss-rr' = 'NVIDIA DLSS Ray Reconstruction (NVIDIA tab)'; fsr = 'AMD FSR (AMD tab)'; off = 'off'; default = 'the game''s own' }
+    if ($key -eq 'frame_generator') { $names = @{ dlss = 'NVIDIA DLSS (NVIDIA tab)'; fsr = 'AMD FSR (AMD tab)'; default = 'the default (DLSS on NVIDIA, else FSR)' } }
+    if ($names.ContainsKey($v)) { $names[$v] } else { $v }
+}
+function Update-TechStatus {
+    if (-not $techStatus) { return }
+    $up = if ($gameChoices.Contains('upscaler')) { Get-TechName 'upscaler' (Get-GameChoice 'upscaler') } else { '?' }
+    $fg = if ($gameChoices.Contains('frame_generator')) { Get-TechName 'frame_generator' (Get-GameChoice 'frame_generator') } else { '?' }
+    $xe = if ($choices.Contains('xess_fg') -and (Get-Choice 'xess_fg') -ne 'off') { " - XeSS $((Get-Choice 'xess_fg'))x in its place (Intel tab)" } else { '' }
+    $techStatus.Text = "Upscaler: $up`nFrame generator: $fg$xe"
+}
+# A maker's choice for a shared row: its own values, or "not this maker's" (which, if the row held one
+# of this maker's values, puts the game's own back).
+function Add-MakerPick([string]$key, [string]$label, [object[]]$own, [string]$none, [string]$hint) {
+    if (-not $gameChoices.Contains($key)) { return }
+    $list = [System.Collections.Generic.List[object]]::new()
+    foreach ($i in $own) { $list.Add($i) }
+    $list.Add(@($none, '__none'))
+    Add-Label $label ($script:y + 3) ($script:col + 10) 180 | Out-Null
+    $c = New-Object System.Windows.Forms.ComboBox
+    $c.DropDownStyle = 'DropDownList'
+    $c.Location = New-Object System.Drawing.Point(($script:col + 195), $script:y)
+    $c.Size = New-Object System.Drawing.Size(340, 24)
+    foreach ($i in $list) { [void]$c.Items.Add($i[0]) }
+    $c.Tag = $list
+    $script:page.Controls.Add($c)
+    $values = @($own | ForEach-Object { $_[1] })
+    $makerPicks.Add([pscustomobject]@{ Key = $key; Combo = $c; Values = $values })
+    $c.Add_SelectedIndexChanged({
+        if ($script:syncing) { return }
+        $pick = $this
+        $m = $makerPicks | Where-Object { $_.Combo -eq $pick } | Select-Object -First 1
+        $v = $pick.Tag[$pick.SelectedIndex][1]
+        if ($v -eq '__none') { if ((Get-GameChoice $m.Key) -in $m.Values) { Set-GameChoice $m.Key 'default' } }
+        else { Set-GameChoice $m.Key $v }
+        Sync-MakerPicks
+    })
+    if ($hint) { Add-Label $hint ($script:y + 27) ($script:col + 10) 525 $true 46 | Out-Null; $script:y += 76 } else { $script:y += 32 }
+}
+
+# ---- NVIDIA ----
+$top = New-MakerPage 'nvidia' 'NVIDIA'
+Add-Heading 'DLSS upscaling'
+Add-MakerPick 'upscaler' 'Upscaler' @(@('DLSS', 'dlss'), @('DLSS Ray Reconstruction', 'dlss-rr')) 'Not DLSS (another maker''s, or the game''s own)' 'DLSS upscales the picture; Ray Reconstruction also replaces the game''s ray-tracing denoisers (sharper reflections and lighting, costs more). Render size: Upscaler mode on the Game tab; Ray Reconstruction''s below.'
+Add-RowChoice 'rr_mode'
+Add-RowChoice 'rr_preset'
+Add-Choice 'dlss_preset' 'DLSS model preset' @(@('Default (M)', 'default'), @('K (transformer, best quality)', 'k'), @('J (less ghosting, more flicker)', 'j'), @('L (sharper, costlier)', 'l'), @('M (fast transformer)', 'm')) 'default' 'Which DLSS Super Resolution model runs (NVIDIA''s presets). K is NVIDIA''s quality default, M its Performance default, L its Ultra Performance one.' | Out-Null
+Add-Heading 'DLSS frame generation and Reflex'
+Add-MakerPick 'frame_generator' 'Frame generator' @(, @('DLSS frame generation', 'dlss')) 'Not DLSS (another maker''s)' 'NVIDIA''s generator: 2x to 4x on RTX 50 (the multiplier is on the Game tab). Works with either upscaler.'
+Add-Choice 'streamline' 'NVIDIA Streamline' @(@('Off: DLSS frame generation through NGX (default)', 'off'), @('On: through Streamline', 'on')) 'off' 'How DLSS frame generation runs. Off (default): through NGX, the tested path. On: through NVIDIA''s Streamline (bin\streamline); it turns Reflex on while it runs, as it needs it. Try it if NGX frame generation paces badly.' | Out-Null
+Add-RowChoice 'reflex'
+Add-Label 'The NVIDIA shader heap and the GPU preference are on the Setup tab.' $script:y 10 525 $true 20 | Out-Null
 Start-Column 570
-$script:y = 74
-Add-Heading 'NVIDIA GeForce'
-Add-Label 'Streamline is on the Game tab; the shader heap and GPU preference on the Setup tab. The rest is set in the game (F10): DLSS, DLAA, Ray Reconstruction and its quality, frame generation, Reflex.' $script:y 580 525 $true 46 | Out-Null
-$script:y += 54
-Add-Heading 'Intel Arc'
-Add-Label 'XeSS frame generation is on the Game tab. Intel CPUs with E-cores that stutter: CPU cores = Free on the Performance tab.' $script:y 580 525 $true 32 | Out-Null
+$script:y = $top
+Add-Heading 'DLSS 5: 3D-Guided Neural Rendering'
+Add-Choice 'dlss_nr' 'Neural rendering' @(@('Off', 'off'), @('On', 'on')) 'off' 'NVIDIA''s DLSS 5 model re-lights and re-shades each frame after DLSS (photoreal lighting and materials). Needs DLSS (or DLAA) as the upscaler in F10 and the model added on the Setup tab. RTX 50 by NVIDIA''s word; the FP16 build is for older RTX cards. Costs a lot of GPU time; untested in larp.' | Out-Null
+Add-Choice 'dlss_nr_build' 'Model build' @(@('Standard (RTX 50)', 'standard'), @('FP16 (older RTX cards)', 'fp16')) 'standard' '' | Out-Null
+Add-Choice 'dlss_nr_intensity' 'Intensity' @(@('1.0 (full)', '1.0'), @('0.75', '0.75'), @('0.5', '0.5'), @('0.25', '0.25')) '1.0' 'How much of the model''s picture is shown over the game''s.' | Out-Null
+Add-Choice 'dlss_nr_structure' 'Structure' @(@('0.7 (RTX Remix''s)', '0.7'), @('1.0', '1.0'), @('0.5', '0.5'), @('0.3', '0.3'), @('0', '0')) '0.7' 'How much surface detail and material structure the model adds.' | Out-Null
+Add-Choice 'dlss_nr_tone' 'Tone' @(@('0.3 (RTX Remix''s)', '0.3'), @('0.5', '0.5'), @('0.7', '0.7'), @('0.1', '0.1'), @('0', '0')) '0.3' 'How much the model changes local lighting and tone.' | Out-Null
+Add-Choice 'dlss_nr_skin' 'Characters' @(@('0.5 (RTX Remix''s)', '0.5'), @('0.3', '0.3'), @('0.7', '0.7'), @('1.0', '1.0'), @('0 (leave faces alone)', '0')) '0.5' 'Structure strength on the characters the model finds (with Auto mask).' | Out-Null
+Add-Choice 'dlss_nr_automask' 'Auto mask' $onOff 'on' 'The model finds characters itself and treats them apart.' | Out-Null
+Add-Choice 'dlss_nr_model' 'Look' @(@('Model A', 'a'), @('Model B', 'b'), @('Model C', 'c')) 'a' 'NVIDIA''s three appearance models (RTX Remix''s Model A to C).' | Out-Null
+Add-Choice 'dlss_nr_network' 'Network' @(@('B: lighter (RTX Remix''s)', 'b'), @('A: full', 'a')) 'b' 'The network size: B costs less GPU time.' | Out-Null
+
+# ---- AMD ----
+$top = New-MakerPage 'amd' 'AMD'
+Add-Heading 'FSR upscaling'
+Add-MakerPick 'upscaler' 'Upscaler' @(, @('FSR (FSR 4 where the card has it, else 3.1)', 'fsr')) 'Not FSR (another maker''s, or the game''s own)' 'AMD''s upscaler; runs on any card. Render size and sharpening: Game tab.'
+Add-Heading 'FSR frame generation and Anti-Lag'
+Add-MakerPick 'frame_generator' 'Frame generator' @(, @('FSR frame generation', 'fsr')) 'Not FSR (another maker''s)' 'AMD''s generator: one picture between two frames (2x), on any card. Works with either upscaler.'
+Add-Choice 'fg_proxy' 'FSR frame generation pacing' @(@('AMD swap chain (no ghosting)', 'on'), @('larp (more frames, some ghosting)', 'off')) 'on' 'How FSR frame generation''s frames are paced: through AMD''s own swap chain (smooth, no ghosting) or by larp (a few frames more, some ghosting at low frame rates). Only while FSR generates the frames.' | Out-Null
+Add-Choice 'fsr_fg_version' 'FSR frame generation version' @(@('Auto (newest)', 'default'), @('3.1', '3.1'), @('4.0', '4.0')) 'default' 'Which FSR frame generation runs. Auto takes the newest the card offers. An RX 9000 whose picture goes black with frame generation on: try 3.1.' | Out-Null
+Add-RowChoice 'antilag2'
+Start-Column 570
+$script:y = $top
+Add-Heading 'Radeon fixes ("Default" already turns on what the card needs)'
+Add-Choice 'heap_first_lane' 'RX 6000 world crash' @(@('Default (on for RX 6000)', 'default'), @('On', 'on'), @('Off', 'off')) 'default' 'RX 6000 (RDNA 2) crashing with "device removed" soon after entering the world: reads texture indices once a wave. Side effect: green water and lights; on RX 7000/9000 only the side effect. Rebuilds all shaders.' | Out-Null
+Add-Choice 'heap_nonuniform' 'RX 6000 cutscene crash' @(@('Default (on for RX 6000)', 'default'), @('On', 'on'), @('Off', 'off'), @('Default + indirect light shader', 'default,3e7c51f5a390d0f0')) 'default' 'RX 6000 crashing at the first cutscene or on damage effects. If it still crashes after some minutes, add the indirect light shader. Rebuilds all shaders.' | Out-Null
+Add-Choice 'no_live_quads' 'World-entry crash' @(@('Default (3 known shaders)', 'default'), @('Off', 'off'), @('All such shaders (hours)', 'all')) 'default' 'AMD crash 0x887A0006 on entering the world: the pixel shaders named in crash reports are translated in a safer form. All: every such shader, but the AMD driver then builds for hours at the first start.' | Out-Null
+Add-Choice 'amd_leave_out' 'RX 9000 mission crashes' @(@('Default (RX 9000)', 'default'), @('Off (draw everything)', 'off'), @('On (also RX 7000)', 'on'), @('Default + second shader', 'default,4cc64e0e379e2541')) 'default' 'RX 9000 crashing in the gun shop, the boat mission and mission cutscenes: leaves out the one effect shader that crashes the driver (a small effect goes missing).' | Out-Null
+Add-Choice 'wave_lanes' 'Shader wave width' @(@('Auto (the card''s widest)', 'default'), @('32 (as NVIDIA)', '32'), @('64', '64')) 'default' 'AMD cards run waves of 32 and 64. An RX 9000 whose picture stays black: try 32. Rebuilds all shaders (20 to 30 minutes).' | Out-Null
+Add-Choice 'defer_discards' 'Deferred discards (test)' @(@('Off', 'off'), @('On (an hour of building)', 'on')) 'off' 'Another fix for the world-entry crash (upstream pull request 61), only to test; the AMD driver builds for over an hour.' | Out-Null
+
+# ---- Intel ----
+$top = New-MakerPage 'intel' 'Intel'
+Add-Heading 'XeSS frame generation'
+Add-Choice 'xess_fg' 'XeSS frame generation' @(@('Off (DLSS or FSR, as chosen)', 'off'), @('XeSS 2x', '2'), @('XeSS 3x', '3'), @('XeSS 4x', '4')) 'off' 'Intel''s frame generation; runs on any card and is the best choice on Intel Arc. It takes the place of the frame generator chosen on the NVIDIA or AMD tab. Intel''s files are in the package (bin\xess); a package without them downloads them at the first start (77 MB).' | Out-Null
+$choices['xess_fg'].Add_SelectedIndexChanged({ Update-TechStatus })
+Add-Heading 'Upscaling'
+Add-Label 'XeSS upscaling is not in larp yet. On Intel Arc, FSR (AMD tab) upscales well: it runs on any card.' $script:y 10 525 $true 32 | Out-Null
 $script:y += 40
-Add-Heading 'Any card: for crash reports'
+Add-Heading 'Intel CPUs'
+Add-Label 'Intel CPUs with E-cores that stutter: CPU cores = Free on the Performance tab. Processors without the console''s AMD-only instructions have the busiest of them patched once, at their first use.' $script:y 10 525 $true 46 | Out-Null
+
+# ================= Diagnostics =================
+$script:page = New-Page 'Diagnostics'
+Start-Column 0
+Add-Heading 'Any card: for crash reports and tests'
 Add-Choice 'gpu_debug' 'GPU crash data' @(@('Off', 'off'), @('On', 'on')) 'off' 'Records how far the card came, so a "device removed" crash names the shader in logs\play.log. Costs speed: on only to send a crash log (Zip logs).' | Out-Null
 Add-Choice 'fg_hudless' 'Frame generation without HUD' @(@('Off', 'off'), @('On (HUD does not ghost)', 'on')) 'off' 'Generated frames are made from the picture without the HUD, so the HUD does not smear. One crash report at a cutscene with it on (RX 9000).' | Out-Null
 Add-Choice 'leave_out' 'Shaders left out' @(, @('None', 'none')) 'none' 'Shader hashes from a crash log to skip, to test a crash: written in options.ini as leave_out = hash,hash.' | Out-Null
@@ -606,7 +733,6 @@ Add-Choice 'byte_views' 'Byte views' @(@('Default', 'default'), @('Off', 'off'))
 Add-Choice 'shader_replace' 'Shader replacements' $onOff 'on' 'Hand-fixed shaders shipped in bin\shader-replace (water, faces, effects). Off only to test.' | Out-Null
 Add-Choice 'audio_reverb' 'Audio reverb' $onOff 'on' 'The game''s convolution reverb. Off saves some CPU.' | Out-Null
 Add-Choice 'audio_gain' 'Audio gain' @(@('Default', 'default'), @('0.5', '0.5'), @('1.5', '1.5'), @('2', '2')) 'default' 'Louder or quieter than the game''s own mix.' | Out-Null
-$otherBox.Add_CheckedChanged({ foreach ($c in $otherCard) { $c.Enabled = $otherBox.Checked } })
 
 # ================= Controls =================
 $script:page = New-Page 'Controls'
@@ -875,6 +1001,23 @@ $pad.Add_Paint({
 
 $initial = if (Test-Path -LiteralPath $bindFile) { $bindFile } else { Join-Path $presetDir 'default.ini' }
 Set-BindingsView (Read-Bindings $initial)
+
+# ================= tab order and the makers' warnings =================
+$order = @('Setup', 'Game', 'Display', 'NVIDIA', 'AMD', 'Intel', 'In-game (F10)', 'Performance', 'Diagnostics', 'Controls')
+$pages = @($tabs.TabPages | ForEach-Object { $_ })
+$tabs.TabPages.Clear()
+foreach ($n in $order) { foreach ($pg in $pages) { if ($pg.Text -eq $n) { [void]$tabs.TabPages.Add($pg) } } }
+foreach ($pg in $pages) { if ($pg.Text -notin $order) { [void]$tabs.TabPages.Add($pg) } }
+$warned = @{}
+$tabs.Add_SelectedIndexChanged({
+    $pg = $tabs.SelectedTab
+    if (-not $pg -or -not $makerTabs.ContainsKey($pg.Text)) { return }
+    $maker = $makerTabs[$pg.Text]
+    if (-not $mine -or $maker -eq $mine -or $warned.ContainsKey($maker)) { return }
+    $warned[$maker] = $true
+    [System.Windows.Forms.MessageBox]::Show("These are the options for $($makerName[$maker]) cards, and this PC has $gpu.`n`nThey stay available, but most do nothing on your card and some (the fixes) can cost long shader rebuilds or break the picture. Your card's options are on the $(@{ nvidia = 'NVIDIA'; amd = 'AMD'; intel = 'Intel' }[$mine]) tab.", 'larp frontier', 'OK', 'Warning') | Out-Null
+})
+Sync-MakerPicks
 
 # ================= buttons =================
 $by = 616
