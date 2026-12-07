@@ -1,6 +1,6 @@
 # Credits
 
-larp-frontier is a fork of a fork. Everything here is GPL-3.0-or-later (see `LICENSE`) unless named
+larp frontier is a fork of a fork, for every maker's cards. Everything here is GPL-3.0-or-later (see `LICENSE`) unless named
 otherwise below; each port keeps its source in the commit message or in a comment at the code.
 
 ## The line this build stands on
@@ -9,7 +9,7 @@ otherwise below; each port keeps its source in the commit message or in a commen
 |---|---|
 | **larp** (stock `1c2a608`) | The original Xbox Series runner: loader, HLE modules, D3D12 translation, shader translator. |
 | [**gamingwithhomie/larp**](https://github.com/gamingwithhomie/larp) | The community repository of larp and its merged pull requests (crash, translator, audio, storage, pipeline-cache, readback and input fixes), each cherry-picked with its author. |
-| [**iceboerg00/larp-amd**](https://github.com/iceboerg00/larp-amd) v2026.12.06-amd-4.5 | The base of this build: the AMD (RX 6000/7000/9000) and Intel fixes, FSR 3.1/4 frame generation through AMD's swap chain, Anti-Lag 2, the shader-cache keys, and its contributors' work (gamingwithhomie; MrEikka / jaxe for Intel XeSS frame generation and the F9 performance panel). Its own changelog is `CHANGELOG.md`, its README `docs/README-larp-amd.md`. |
+| [**iceboerg00/larp-amd**](https://github.com/iceboerg00/larp-amd) v2026.12.06-amd-4.5 and 4.5.1 | The base of this build (4.5.1's translator fixes merged in): the AMD (RX 6000/7000/9000) and Intel fixes, FSR 3.1/4 frame generation through AMD's swap chain, Anti-Lag 2, the shader-cache keys, and its contributors' work (gamingwithhomie; MrEikka / jaxe for Intel XeSS frame generation and the F9 performance panel). Its own changelog is `CHANGELOG.md`, its README `docs/README-upstream.md`. |
 
 ## Ported into larp-frontier
 

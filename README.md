@@ -1,6 +1,6 @@
 # larp-frontier
 
-**larp-frontier** is a build of [larp](https://github.com/iceboerg00/larp-amd), the layer that runs the Xbox Series files of **GTA VI** on a Windows PC. It starts from **larp-amd 4.5** (iceboerg00) and keeps every AMD and Intel fix that build has. On top of it, it adds:
+**larp frontier** is a build of [larp](https://github.com/gamingwithhomie/larp), the layer that runs the Xbox Series files of **GTA VI** on a Windows PC, for **NVIDIA, AMD and Intel** cards alike. It starts from iceboerg00's fork (4.5.1) and keeps every AMD and Intel fix it has. On top of it, it adds:
 
 - a **launcher** that replaces the old configure step and explains every option;
 - **mouse and keyboard** controls (Gimzzy's), with a key editor shown beside the controller layout;
@@ -56,7 +56,7 @@ After that you can start from the launcher, or straight from `series-x.cmd` / `s
 
 ## What this build changes
 
-The base is larp-amd 4.5. Everything below is added to it.
+The base is iceboerg00's fork, 4.5.1. Everything below is added to it.
 
 ### One set of settings, in the launcher and in F10
 - **The launcher's *In-game (F10)* tab** shows every setting of the F10 menu, read from the game's own settings file (`data\7952987A\settings.ini`): the upscaler and its modes, Ray Reconstruction, sharpening, frame generation and its multiplier (DLSS or FSR, 2×–4×), Reflex, Anti-Lag 2, the frame rate, and every quality option. Every upscaler and frame generator gets the same choices. Point at a row to see what it does and whether a change in F10 needs a restart.

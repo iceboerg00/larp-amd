@@ -61,7 +61,7 @@ pub(crate) fn rdna2_workarounds(generation: Option<AmdGen>, byte_offset_views: b
     }
 }
 
-/// Whether the driver is older than those larp-amd is tested with: an RX 7000 or RX 9000 card
+/// Whether the driver is older than those this build is tested with: an RX 7000 or RX 9000 card
 /// whose driver offers no byte offset views (every driver of 2026-11 offers them on these cards;
 /// the 26.3.1 of #80 does not).
 pub(crate) fn driver_too_old(generation: Option<AmdGen>, byte_offset_views: bool) -> bool {

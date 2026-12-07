@@ -1,11 +1,13 @@
 # Changelog
 
-Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
+Changes of **larp frontier** (github.com/cuddlyblanket/larp-frontier), the cross-vendor build of larp
+(NVIDIA, AMD, Intel). Below the first entry are the changes of the fork it was started from
+(iceboerg00's, on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp)), kept for their history.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [2026.12.06-amd-4.5-plus1] – 2026-12-07 (larp-frontier)
+## [2026.12.07] – 2026-12-07
 
-larp-amd 4.5 with the larp-frontier changes (github.com/cuddlyblanket/larp-frontier). Shader recompile: yes.
+The first larp frontier release, on iceboerg00's 4.5.1. Shader recompile: yes.
 Sources of every port: `CREDITS.md`.
 
 ### Added

@@ -32,7 +32,7 @@ robocopy "%~dp0package" "%INSTALL%" /E /NJH /NJS /NFL /NDL /NP /XF PACKAGING.txt
 if errorlevel 8 goto fail
 for /f %%c in ('git -C "%~dp0." rev-parse --short HEAD 2^>nul') do set COMMIT=%%c
 > "%INSTALL%\BUILD.txt" echo larp.exe built %STAMP% from %~dp0 %COMMIT%
->>"%INSTALL%\BUILD.txt" echo (larp-amd 4.5 with the larp-frontier changes; bin\shader-replace from the same build)
+>>"%INSTALL%\BUILD.txt" echo (larp frontier; bin\shader-replace from the same build)
 echo Done. Fresh options.ini and bindings.ini: your old ones are options.before-%STAMP%.ini and bindings.before-%STAMP%.ini.
 echo Open launcher.cmd there to set your options again.
 pause

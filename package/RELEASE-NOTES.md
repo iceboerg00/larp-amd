@@ -1,6 +1,6 @@
-# larp-frontier (larp-amd 4.5 plus1)
+# larp frontier 2026.12.07
 
-This is [iceboerg00/larp-amd v2026.12.06-amd-4.5](https://github.com/iceboerg00/larp-amd/releases/tag/v2026.12.06-amd-4.5) with a new launcher, mouse and keyboard, an ultrawide fix, NVIDIA fixes and one set of settings shared by the launcher and the F10 menu. Every AMD and Intel fix of 4.5 is kept. The README explains every option.
+larp frontier is larp for NVIDIA, AMD and Intel cards. It starts from iceboerg00's fork (4.5.1, every AMD and Intel fix kept) and adds a new launcher, mouse and keyboard, an ultrawide fix, NVIDIA fixes and one set of settings shared by the launcher and the F10 menu. The README explains every option.
 
 **Download** `larp-frontier-<version>.zip`. Unpack it into a new folder, open `launcher.cmd`, choose the game folder on the Setup tab, then press Start. Coming from another larp package: copy your `data\` folder across (saves and settings), and `cache\dstorage\` if you have it.
 
@@ -24,6 +24,9 @@ This is [iceboerg00/larp-amd v2026.12.06-amd-4.5](https://github.com/iceboerg00/
 - Blocky shadow tiles on NVIDIA (tiled shadow programs translated whole; PR #432 by Bruno Magalhães via larp-dilih 1.2.2); sun shadow floor and soft shadows at Low by default.
 - DLSS frame generation showing nothing with Streamline on (AMD's swap chain was wrapped over Streamline's; Reflex now on while DLSS-G runs).
 - F10 menu stutter while scrolling over HDR.
+- DLSS frame generation paced unevenly with *FSR frame generation pacing* on: AMD's swap chain is left out while DLSS generates.
+- Hitches at the game's frame resets: the DLSS upscaler is reused instead of remade (1.5–2 s each).
+- From iceboerg00's 4.5.1: integer texture reads typed as integers (local-light shadow masks and light grids read wrong), typed atomics, per-lane descriptors after per-lane branches, ray-tracing slots marked so replacement shaders trace only real structures (AMD RDNA 2 hangs), local-light shadow blocks on NVIDIA (CS_ShadowRenderTiledMiscCB), FSR 3.1 under AMD's swap chain (RX 9070 XT crash), the borderless window 1 px taller (no taskbar row), a bindings.ini saved with a byte-order mark read again.
 - Keyboard prompts name the keys of `bindings.ini` (Interact shows F, not Y); with mouse and keyboard on, *auto* prompts show your keys.
 - Settings the launcher used to fix with environment variables can be changed in F10 again.
 

@@ -88,7 +88,7 @@ if (Test-Path $state) {
 # --- the window ---
 $W = 1180
 $form = New-Object System.Windows.Forms.Form
-$form.Text = 'larp-amd launcher'
+$form.Text = 'larp frontier'
 $form.StartPosition = 'CenterScreen'
 $form.FormBorderStyle = 'FixedDialog'
 $form.MaximizeBox = $false
@@ -568,7 +568,7 @@ Add-Choice 'heap_nonuniform' 'RX 6000 cutscene crash' @(@('Default (on for RX 60
 Add-Choice 'no_live_quads' 'World-entry crash' @(@('Default (3 known shaders)', 'default'), @('Off', 'off'), @('All such shaders (hours)', 'all')) 'default' 'AMD crash 0x887A0006 on entering the world: the pixel shaders named in crash reports are translated in a safer form. All: every such shader, but the AMD driver then builds for hours at the first start.' 'amd' | Out-Null
 Add-Choice 'amd_leave_out' 'RX 9000 mission crashes' @(@('Default (RX 9000)', 'default'), @('Off (draw everything)', 'off'), @('On (also RX 7000)', 'on'), @('Default + second shader', 'default,4cc64e0e379e2541')) 'default' 'RX 9000 crashing in the gun shop, the boat mission and mission cutscenes: leaves out the one effect shader that crashes the driver (a small effect goes missing).' 'amd' | Out-Null
 Add-Choice 'wave_lanes' 'Shader wave width' @(@('Auto (the card''s widest)', 'default'), @('32 (as NVIDIA)', '32'), @('64', '64')) 'default' 'AMD cards run waves of 32 and 64. An RX 9000 whose picture stays black: try 32. Rebuilds all shaders (20 to 30 minutes).' 'amd' | Out-Null
-Add-Choice 'defer_discards' 'Deferred discards (test)' @(@('Off', 'off'), @('On (an hour of building)', 'on')) 'off' 'Another fix for the world-entry crash (larp-amd pull request 61), only to test; the AMD driver builds for over an hour.' 'amd' | Out-Null
+Add-Choice 'defer_discards' 'Deferred discards (test)' @(@('Off', 'off'), @('On (an hour of building)', 'on')) 'off' 'Another fix for the world-entry crash (upstream pull request 61), only to test; the AMD driver builds for over an hour.' 'amd' | Out-Null
 Start-Column 570
 $script:y = 74
 Add-Heading 'NVIDIA GeForce'
@@ -856,7 +856,7 @@ Set-BindingsView (Read-Bindings $initial)
 # ================= buttons =================
 $by = 616
 function Save-Choices {
-    try { Save-Keys } catch { [System.Windows.Forms.MessageBox]::Show("Controls: $($_.Exception.Message)", 'larp-amd') | Out-Null; return $false }
+    try { Save-Keys } catch { [System.Windows.Forms.MessageBox]::Show("Controls: $($_.Exception.Message)", 'larp frontier') | Out-Null; return $false }
     $values = [ordered]@{}
     foreach ($k in $choices.Keys) { if ($k -ne '_console') { $values[$k] = Get-Choice $k } }
     # The game's settings: only rows changed here, so a value F10 wrote meanwhile is not overwritten.
@@ -867,11 +867,11 @@ function Save-Choices {
             Write-GameSettings $gameIni $game
             foreach ($k in $game.Keys) { $gameChoices[$k].AccessibleName = $game[$k] }
         }
-    } catch { [System.Windows.Forms.MessageBox]::Show("settings.ini: $($_.Exception.Message)", 'larp-amd') | Out-Null; return $false }
+    } catch { [System.Windows.Forms.MessageBox]::Show("settings.ini: $($_.Exception.Message)", 'larp frontier') | Out-Null; return $false }
     try {
         Write-Options $values
         Set-Content -Path $state -Value (Get-Choice '_console') -Encoding ascii
-    } catch { [System.Windows.Forms.MessageBox]::Show("options.ini: $($_.Exception.Message)", 'larp-amd') | Out-Null; return $false }
+    } catch { [System.Windows.Forms.MessageBox]::Show("options.ini: $($_.Exception.Message)", 'larp frontier') | Out-Null; return $false }
     return $true
 }
 function Start-Game([string]$which) {
@@ -879,7 +879,7 @@ function Start-Game([string]$which) {
     $dir = Get-GameDir
     if (-not ($dir -and (Test-GameDir $dir))) {
         $tabs.SelectedIndex = 0
-        [System.Windows.Forms.MessageBox]::Show('Choose the game''s folder on the Setup tab first.', 'larp-amd') | Out-Null
+        [System.Windows.Forms.MessageBox]::Show('Choose the game''s folder on the Setup tab first.', 'larp frontier') | Out-Null
         return
     }
     if (-not $NoStart) {
@@ -919,11 +919,11 @@ Add-Button 'Zip logs for a report' 136 140 {
         Compress-Archive -Path (Join-Path $tmp '*') -DestinationPath $made -Force
         Start-Process explorer.exe "/select,`"$made`""
     } else {
-        [System.Windows.Forms.MessageBox]::Show('No logs yet: start the game once.', 'larp-amd') | Out-Null
+        [System.Windows.Forms.MessageBox]::Show('No logs yet: start the game once.', 'larp frontier') | Out-Null
     }
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 } | Out-Null
-Add-Button 'Save' ($W - 440) 90 { if (Save-Choices) { [System.Windows.Forms.MessageBox]::Show('Saved to options.ini, bindings.ini and the game''s settings.ini.', 'larp-amd') | Out-Null } } | Out-Null
+Add-Button 'Save' ($W - 440) 90 { if (Save-Choices) { [System.Windows.Forms.MessageBox]::Show('Saved to options.ini, bindings.ini and the game''s settings.ini.', 'larp frontier') | Out-Null } } | Out-Null
 $startX = Add-Button 'Start (Series X)' ($W - 344) 160 { Start-Game 'x' }
 Add-Button 'Start (Series S)' ($W - 178) 160 { Start-Game 's' } | Out-Null
 

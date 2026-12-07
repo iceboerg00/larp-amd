@@ -3,7 +3,7 @@
 # once to this repository's release named "runtime" (push-to-github.cmd does it); the GitHub Actions build
 # then takes the DLLs from there.
 #
-#   powershell -File tools\make-runtime-zip.ps1 -From "E:\Grand Theft Auto VI\larp-amd-fix-4.5" [-Out larp-runtime.zip]
+#   powershell -File tools\make-runtime-zip.ps1 -From "E:\Games\larp-frontier" [-Out larp-runtime.zip]
 #
 # To move to newer DLLs: put them in an install, write their hashes into package\runtime.sha256
 # (Get-FileHash -Algorithm SHA256), make the zip again and upload it in place of the old one.

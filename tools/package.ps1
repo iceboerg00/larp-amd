@@ -3,7 +3,7 @@
 # package\runtime.sha256). Used by the GitHub Actions workflow and runnable by hand after
 # `cargo build --release --locked -p larp`:
 #
-#   powershell -File tools\package.ps1 -Runtime larp-runtime.zip [-Version v2026.12.06-amd-4.5-plus1] [-Out dist]
+#   powershell -File tools\package.ps1 -Runtime larp-runtime.zip [-Version v2026.12.07] [-Out dist]
 #
 # Writes <Out>\larp-frontier-<version>.zip, <Out>\larp-frontier-<version>-source.zip (git archive of HEAD)
 # and <Out>\SHA256SUMS.txt. Without -Runtime (or with a missing file) the package is made without the

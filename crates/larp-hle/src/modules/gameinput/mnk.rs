@@ -264,6 +264,9 @@ fn parse(file: &str) -> Result<Bindings, String> {
         aim: AimSettings::default(),
         vehicle_keys: true,
     };
+    // A byte-order mark (Notepad, PowerShell 5's `Set-Content -Encoding utf8`) is no binding
+    // (from iceboerg00's 4.5.1).
+    let file = file.strip_prefix('\u{feff}').unwrap_or(file);
     for (i, line) in file.lines().enumerate() {
         let line = line.split('#').next().unwrap_or("").trim();
         if line.is_empty() {
