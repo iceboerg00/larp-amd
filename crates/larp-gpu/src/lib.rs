@@ -17,6 +17,7 @@
 
 mod submitzones;
 pub mod hitch;
+mod monitor;
 pub mod framewaits;
 #[cfg(feature = "aftermath")]
 mod aftermath;

@@ -20,13 +20,17 @@ use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-/// The primary monitor's refresh now, Hz (0: not known).
+/// The game's monitor's refresh now (`crate::monitor`, else the primary
+/// one's), Hz (0: not known).
 fn primary_refresh_hz() -> u32 {
     use windows::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
     let mut mode = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
-    // SAFETY: a structure of the size it names; no device name: the primary
-    // display's current settings.
-    let ok = unsafe { EnumDisplaySettingsW(windows::core::PCWSTR::null(), ENUM_CURRENT_SETTINGS, &mut mode) };
+    let device: Option<Vec<u16>> =
+        crate::monitor::chosen().map(|m| m.device.encode_utf16().chain(std::iter::once(0)).collect());
+    let name = device.as_ref().map_or(windows::core::PCWSTR::null(), |d| windows::core::PCWSTR(d.as_ptr()));
+    // SAFETY: a structure of the size it names; a NUL-ended device name, or
+    // none: the primary display's current settings.
+    let ok = unsafe { EnumDisplaySettingsW(name, ENUM_CURRENT_SETTINGS, &mut mode) };
     // (0 and 1 are "the hardware's default".)
     if ok.as_bool() && mode.dmDisplayFrequency > 1 { mode.dmDisplayFrequency } else { 0 }
 }

@@ -49,6 +49,7 @@ $spec = [ordered]@{
     xess_fg         = @('off', '^(off|2|3|4)$', 'off, 2, 3 or 4')
     # this package's
     resolution      = @('default', '^(default|monitor|[1-9][0-9]{2,4}x[1-9][0-9]{2,4})$', 'default, monitor or a size as 3440x1440')
+    monitor         = @('primary', '^(primary|[1-9]|\\\\\.\\display[0-9]+)$', 'primary, a number (1, 2, ...) or a device name as \\.\DISPLAY2')
     borderless      = @('menu', '^(menu|on|off)$', 'menu, on or off')
     prompts         = @('auto', '^(auto|xbox|playstation|keys)$', 'auto, xbox, playstation or keys')
     vehicle_camera  = @('menu', '^(menu|on|auto|off)$', 'menu, on, auto or off')
@@ -138,7 +139,12 @@ if ($resolution -eq 'monitor') {
         Add-Type -Namespace LarpLaunch -Name Dpi -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
         [void][LarpLaunch.Dpi]::SetProcessDPIAware()
         Add-Type -AssemblyName System.Windows.Forms
-        $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+        # The monitor chosen in the launcher (Display tab), else the primary one.
+        $screen = [System.Windows.Forms.Screen]::PrimaryScreen
+        $all = [System.Windows.Forms.Screen]::AllScreens
+        if ($opt['monitor'] -match '^[1-9]$' -and [int]$opt['monitor'] -le $all.Count) { $screen = $all[[int]$opt['monitor'] - 1] }
+        elseif ($opt['monitor'] -ne 'primary') { $found = $all | Where-Object { $_.DeviceName -ieq $opt['monitor'] } | Select-Object -First 1; if ($found) { $screen = $found } }
+        $b = $screen.Bounds
         $resolution = "$($b.Width)x$($b.Height)"
     } catch { $resolution = 'default' }
 }
@@ -201,6 +207,8 @@ if ($resolution -ne 'default') {
 }
 if ($opt['prompts'] -ne 'auto') { $env:LARP_PROMPTS = $opt['prompts'] }
 $env:LARP_FRAME_CAP = $opt['frame_cap']
+# The monitor the game opens on (its refresh sets the frame cap's auto).
+if ($opt['monitor'] -ne 'primary') { $env:LARP_MONITOR = $opt['monitor'] }
 # Streamline's swap chain and Intel's cannot both be the swap chain: XeSS frame generation, asked
 # for, goes without Streamline.
 if ($opt['streamline'] -eq 'off' -or $xess) { $env:LARP_STREAMLINE = '0' }

@@ -14614,13 +14614,16 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
             bottom: height as i32,
         };
         AdjustWindowRect(&mut rect, WS_OVERLAPPEDWINDOW, false)?;
+        // On the monitor the launcher named (`crate::monitor`), in its middle.
+        let (x, y) = crate::monitor::window_origin(rect.right - rect.left, rect.bottom - rect.top)
+            .unwrap_or((CW_USEDEFAULT, CW_USEDEFAULT));
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
             w!("larp"),
             WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
+            x,
+            y,
             rect.right - rect.left,
             rect.bottom - rect.top,
             None,

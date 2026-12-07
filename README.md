@@ -179,6 +179,7 @@ The settings of the F10 menu, read from and written to the game's `data\7952987A
 ### Display
 | Option | Choices | What it does |
 |---|---|---|
+| Monitor | Primary / each of Windows' monitors | The monitor the game opens on: the window starts in its middle, borderless covers it, and the frame cap's Auto takes its refresh. |
 | Output resolution from | The game's setting / This monitor | *The game's setting* uses the size below (the same as F10's). *This monitor* uses the monitor's own size at every start. |
 | Output resolution | The game's own / 16:9, 21:9, 32:9, 16:10 sizes | The ultrawide fix: 21:9 and 32:9 fill the screen, and the menus and HUD stay 16:9 in the centre. Non-16:9 sizes need the Series X. Shared with F10. |
 | Borderless fullscreen | The game's setting / On / Off | A window covering the whole screen: switching away is instant and VRR still works. Shared with F10. |
@@ -329,6 +330,7 @@ Turn it on with *Mouse and keyboard → On* (Game tab). Set the game's control s
 | `antilag2` | menu, on, off | In-game tab / F10 (on or off here is moved there) |
 | `fg_proxy` | on, off | Game → FSR pacing |
 | `fsr_fg_version` | default, 3.1, 4.0 | Game → FSR version |
+| `monitor` | primary, 1–9, `\\.\DISPLAYn` | Display → Monitor |
 | `resolution` | default, monitor, WxH | Display → Output resolution from (a listed size is moved to the game's settings) |
 | `borderless` | menu, on, off | Display → Borderless (moved to the game's settings) |
 | `prompts` | auto, xbox, playstation, keys | Display → Button prompts |

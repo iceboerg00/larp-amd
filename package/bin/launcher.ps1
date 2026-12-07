@@ -487,6 +487,15 @@ $script:page = New-Page 'Display'
 Start-Column 0
 Add-Heading 'Resolution and ultrawide'
 $sizes = @(@('The game''s setting (below, F10)', 'default'), @("This monitor ($monitor) at each start", 'monitor'))
+# The monitor the game opens on: Windows' monitors, by number and device name.
+$monitors = @(, @('Primary monitor', 'primary'))
+$screens = @([System.Windows.Forms.Screen]::AllScreens)
+for ($i = 0; $i -lt $screens.Count; $i++) {
+    $sc = $screens[$i]
+    $label = "{0}: {1}x{2}{3} ({4})" -f ($i + 1), $sc.Bounds.Width, $sc.Bounds.Height, $(if ($sc.Primary) { ', primary' } else { '' }), $sc.DeviceName
+    $monitors += , @($label, $sc.DeviceName.ToLowerInvariant())
+}
+Add-Choice 'monitor' 'Monitor' $monitors 'primary' 'The monitor the game opens on: its window starts in the middle of it, borderless covers it, and the frame cap''s Auto takes its refresh. Sizes are as Windows scales them; the game uses the monitor''s own pixels.' | Out-Null
 Add-Choice 'resolution' 'Output resolution from' $sizes 'default' 'The game''s setting: the size chosen below (the same as F10''s). This monitor: its own size at every start, whatever F10 says.' | Out-Null
 $gs = @(, @('The game''s own (16:9)', 'default'))
 foreach ($z in @(@('3840x2160 (16:9)', '3840x2160'), @('2560x1440 (16:9)', '2560x1440'), @('1920x1080 (16:9)', '1920x1080'),

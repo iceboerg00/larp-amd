@@ -806,6 +806,7 @@ pub const SETTINGS: &[Setting] = &[
     launcher("hdr", "HDR10 output", "HDR when Windows' HDR is on; the game then offers its HDR mode and menu.", "off", &[c("off", 0.0), c("on", 1.0)]),
     launcher("hdr_paper_white", "HDR menu and HUD brightness", "Paper white in nits.", "150", &[c("150", 0.0), c("100", 1.0), c("200", 2.0), c("250", 3.0), c("300", 4.0)]),
     launcher("hdr_max_nits", "HDR peak brightness", "display: what Windows reports.", "display", &[c("display", 0.0), c("400", 1.0), c("600", 2.0), c("1000", 3.0), c("1500", 4.0), c("4000", 5.0)]),
+    launcher("monitor", "Monitor", "The monitor the game opens on: primary, or its number in Windows' order (the launcher's Display tab also lists them by name).", "primary", &[c("primary", 0.0), c("1", 1.0), c("2", 2.0), c("3", 3.0), c("4", 4.0)]),
     launcher("prompts", "Button prompts", "Which buttons the game's hints show.", "auto", &[c("auto", 0.0), c("xbox", 1.0), c("playstation", 2.0), c("keys", 3.0)]),
     launcher("precompile", "Precompile before start", "Builds the shaders of earlier runs before the game starts.", "on", &[c("on", 0.0), c("off", 1.0)]),
     launcher("compile_async", "Build shaders in the background", "A draw whose shader is not built is skipped meanwhile, not waited for.", "on", &[c("on", 0.0), c("off", 1.0)]),
