@@ -131,31 +131,42 @@ pub fn run(
         let prompts_env = std::env::var("LARP_PROMPTS").ok();
         let bound = larp_hle::modules::gameinput::bound_prompt_keys();
         let env_lc = prompts_env.as_deref().map(|s| s.trim().to_ascii_lowercase());
+        use larp_game::prompts::Style;
+        let ps = larp_hle::modules::gameinput::playstation_pad_present();
+        // Auto with mouse and keyboard on: the icons follow the input used last, key caps
+        // of the keys bindings.ini binds after the keyboard or mouse, the pad's after a pad.
+        let auto = matches!(env_lc.as_deref(), None | Some("" | "auto")) && bound.is_some();
         let style = match env_lc.as_deref() {
             Some("xbox") => None,
-            Some("playstation" | "ps" | "dualsense") => Some(larp_game::prompts::Style::PlayStation),
-            Some("keys" | "keycaps" | "keyboard" | "kb") => Some(larp_game::prompts::Style::KeyCaps),
-            _ if larp_hle::modules::gameinput::playstation_pad_present() => {
-                Some(larp_game::prompts::Style::PlayStation)
-            }
-            // Auto with mouse and keyboard on: the keys bindings.ini binds.
-            _ if bound.is_some() => Some(larp_game::prompts::Style::KeyCaps),
+            Some("playstation" | "ps" | "dualsense") => Some(Style::PlayStation),
+            Some("keys" | "keycaps" | "keyboard" | "kb") => Some(Style::KeyCaps),
+            _ if auto => Some(Style::KeyCaps),
+            _ if ps => Some(Style::PlayStation),
             _ => None,
         };
         // Key caps name the keys bindings.ini binds (F for Interact), not the stand-in pad's.
-        if style == Some(larp_game::prompts::Style::KeyCaps)
+        if style == Some(Style::KeyCaps)
             && let Some(keys) = bound
         {
             let n = keys.iter().filter(|(_, k)| !k.is_empty()).count();
             larp_game::prompts::use_bound_keys(keys);
             println!("prompts        key caps from bindings.ini ({n} controls bound)");
         }
-        if let Some(style) = style {
-            let label = match style {
-                larp_game::prompts::Style::PlayStation => "PlayStation symbols",
-                larp_game::prompts::Style::KeyCaps => "Keyboard key caps",
-            };
-            if let Some(b) = build {
+        if let Some(b) = build {
+            if auto {
+                // The keyboard first: the player started with mouse and keyboard on.
+                larp_core::pad::note_input(true);
+                let pad = ps.then_some(Style::PlayStation);
+                let label = if ps { "key caps or PlayStation symbols" } else { "key caps or the Xbox pictures" };
+                match unsafe { larp_game::prompts::hook::install_auto(&image, b.key_prompts, pad) } {
+                    Ok(()) => println!("prompts        {label}, by the input used last: hook placed"),
+                    Err(refused) => println!("prompts        {label}: {refused}"),
+                }
+            } else if let Some(style) = style {
+                let label = match style {
+                    Style::PlayStation => "PlayStation symbols",
+                    Style::KeyCaps => "Keyboard key caps",
+                };
                 match unsafe { larp_game::prompts::hook::install(&image, b.key_prompts, style) } {
                     Ok(()) => println!("prompts        {label}: hook placed"),
                     Err(refused) => println!("prompts        {label}: {refused}"),

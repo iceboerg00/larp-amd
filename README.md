@@ -296,7 +296,7 @@ Turn it on with *Mouse and keyboard → On* (Game tab). Set the game's control s
 
 **Stick gestures.** Hot-wiring and hijacking ask you to turn the sticks in circles, which the 1:1 camera can't do. Hold **V** (*Mouse as sticks* on the Controls tab): circle the mouse for the right stick and roll W→D→S→A round for the left, so the two can turn differently. (`StickMouseBoth = on` in `bindings.ini` makes the mouse turn both the same way.)
 
-**Prompts:** with mouse and keyboard on, the game's button hints show the keys of `bindings.ini` (the first key bound to each button; for running, the sprint key). A button bound only to the mouse wheel, or not bound, keeps its pad picture.
+**Prompts:** with mouse and keyboard on (and *Button prompts* on Auto), the game's button hints follow the input you used last: the keys of `bindings.ini` after a key, a mouse button or mouse movement (the first key bound to each button; for running, the sprint key), and the pad's pictures (Xbox, or PlayStation with a DualSense/DS4) after a pad. The switch shows in each menu or HUD part the game loads after it. A button bound only to the mouse wheel, or not bound, keeps its pad picture.
 
 **F2** frees the mouse pointer (to use other windows) and takes it back.
 

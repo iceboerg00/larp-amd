@@ -756,6 +756,16 @@ impl State {
             None if HOST_PAD_USED.load(Ordering::Relaxed) => PadState::default(),
             None => fallback(&keys),
         };
+        // The input used last, for the button prompts: a host pad pressing something, or the
+        // keys and mouse buttons (with mouse and keyboard on, also the mouse moving the camera).
+        let pad_used = pads.iter().flatten().any(PadState::pressed);
+        let keys_used = typed.pressed() || crate::mouselook::moved_lately();
+        if pad_used || keys_used {
+            let keyboard = keys_used && !pad_used;
+            if larp_core::pad::note_input(keyboard) {
+                tracing::debug!(keyboard, "input: the player switched to the {}", if keyboard { "keyboard and mouse" } else { "pad" });
+            }
+        }
         for (slot, pad) in pads.into_iter().enumerate() {
             // The keyboard also presses every connected pad: hosts list
             // pads that press nothing (a keyboard's analog-joystick
