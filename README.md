@@ -158,6 +158,7 @@ Every choice is saved to `options.ini` (and `bindings.ini` for keys) when you pr
 |---|---|---|
 | Console | Series X / Series S | Which Xbox the game thinks it is on. Series X gives full detail (12 GB+ of video memory); Series S gives lower detail for 8 GB cards. Ultrawide needs the Series X. |
 | Frame cap | Auto / Off / a number | The most frames shown per second, generated ones included. Auto sits just under the monitor's refresh, so VRR stays on. |
+| Frame pacing | Smooth / The cap alone | Smooth (default): the game's frames are held to the time they have lately taken, a little under its best, so they come at one even rate and frame generation's pictures with them. The cap alone: as fast as the frame cap lets them, which judders when the frame rate swings (camera turns, busy streets). |
 | Mouse and keyboard | Off / On | Gimzzy's mouse and keyboard. Keys are set on the Controls tab. |
 | Precompile before start | On / Off | Builds known shaders before the game starts, so they aren't built while you play. |
 | Intel XeSS frame generation | Off / 2× / 3× / 4× | Intel's frame generation, on any card. It replaces the frame generation chosen in F10. Intel's files ship in `bin\xess`. |
@@ -323,6 +324,7 @@ Turn it on with *Mouse and keyboard → On* (Game tab). Set the game's control s
 |---|---|---|
 | `frame_rate` | menu, 30–300 | In-game tab / F10 (a number here is moved there at the next start) |
 | `frame_cap` | auto, off, number | Game → Frame cap |
+| `frame_pacing` | smooth, cap | Game → Frame pacing |
 | `darner_mouse` | off, on | Game → Mouse and keyboard |
 | `precompile` | on, off | Game → Precompile |
 | `xess_fg` | off, 2, 3, 4 | Game → Intel XeSS |

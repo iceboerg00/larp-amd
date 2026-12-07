@@ -16,8 +16,10 @@
 //! Streamline's `frameLimitUs`), which waits before the game's tick and
 //! adds no latency; elsewhere the presents are paced here ([`pace`]).
 
+use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 /// The game's monitor's refresh now (`crate::monitor`, else the primary
@@ -88,34 +90,97 @@ pub(crate) fn shown_each() -> u32 {
 }
 
 /// The least time between the title's frames, microseconds (0: no cap):
-/// what Reflex's limit is given.
+/// what Reflex's limit is given. With smooth pacing ([`presented`]) it is
+/// at least the time the title's frames have lately taken.
 pub(crate) fn frame_interval_us() -> u32 {
     let cap = cap_fps();
-    if cap <= 0.0 {
-        return 0;
-    }
-    (1_000_000.0 * f64::from(shown_each()) / cap).round() as u32
+    let base = if cap <= 0.0 { 0 } else { (1_000_000.0 * f64::from(shown_each()) / cap).round() as u32 };
+    base.max(SMOOTH_US.load(Relaxed))
 }
 
-/// The cap as the least time between two pictures shown (microseconds; 0 none).
+/// The least time between two pictures shown (microseconds; 0 none).
 pub(crate) fn shown_interval_us() -> u32 {
-    let cap = cap_fps();
-    if cap <= 0.0 {
-        return 0;
+    frame_interval_us() / shown_each().max(1)
+}
+
+/// `LARP_FRAME_PACING`: `smooth` (the default) or `cap`.
+fn smooth_asked() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = !std::env::var("LARP_FRAME_PACING").is_ok_and(|v| v.trim().eq_ignore_ascii_case("cap"));
+        tracing::info!(
+            smooth = on,
+            "frame pacing: {} (LARP_FRAME_PACING)",
+            if on {
+                "smooth: the title's frames are held to the time they have lately taken, so they come evenly (and frame generation's pictures with them)"
+            } else {
+                "the cap alone: the title runs as fast as it can under it"
+            }
+        );
+        on
+    })
+}
+
+/// Smooth pacing's least time between the title's frames, microseconds
+/// (0: none yet).
+static SMOOTH_US: AtomicU32 = AtomicU32::new(0);
+
+/// Whether smooth pacing holds the title's frames now.
+pub(crate) fn smoothing() -> bool {
+    SMOOTH_US.load(Relaxed) != 0
+}
+
+/// The title's last frame took `gap` (between its presents; the frame
+/// meter calls this at each). Smooth pacing: every 30 frames, the frames
+/// of the last 120 (but loads and hitches, over 250 ms) give the time 90 of
+/// 100 frames make it in; frames that come slower than the limit raise it
+/// to that time and 3% more at once, and while they keep to it, it comes
+/// down 3% at a time to find the title's rate again. So the title's
+/// frames come at one even rate it can hold, not alternately quick and
+/// slow, which frame generation spreads over its pictures as judder. The
+/// cap stays the floor of the time; Reflex (or the present pacing) holds
+/// the frames to it.
+pub(crate) fn presented(gap: Duration) {
+    if !smooth_asked() {
+        return;
     }
-    (1_000_000.0 / cap).round() as u32
+    static RECENT: Mutex<(VecDeque<u32>, u32)> = Mutex::new((VecDeque::new(), 0));
+    let us = gap.as_micros().min(u128::from(u32::MAX)) as u32;
+    let mut recent = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+    if us <= 250_000 {
+        if recent.0.len() == 120 {
+            recent.0.pop_front();
+        }
+        recent.0.push_back(us);
+    }
+    recent.1 += 1;
+    if recent.1 < 30 || recent.0.len() < 60 {
+        return;
+    }
+    recent.1 = 0;
+    let mut sorted: Vec<u32> = recent.0.iter().copied().collect();
+    sorted.sort_unstable();
+    let p90 = sorted[sorted.len() * 9 / 10];
+    drop(recent);
+    let now = SMOOTH_US.load(Relaxed);
+    let next = if now == 0 || f64::from(p90) > f64::from(now) * 1.03 {
+        (f64::from(p90) * 1.03) as u32
+    } else {
+        (f64::from(now) * 0.97) as u32
+    };
+    // No slower than 20 frames a second, no quicker than the cap.
+    let next = next.min(50_000);
+    if next != now {
+        SMOOTH_US.store(next, Relaxed);
+        tracing::debug!(interval_us = next, fps = format_args!("{:.1}", 1e6 / f64::from(next)), p90_us = p90, "frame pacing: the title's frames held to this");
+    }
 }
 
 /// The least time between two presents (microseconds): with Streamline's
 /// frame generation one present is all the pictures of a frame of the
 /// title; on the layer's own (NGX, FSR) each picture is a present.
 fn present_interval_us(streamline: bool) -> u64 {
-    let cap = cap_fps();
-    if cap <= 0.0 {
-        return 0;
-    }
-    let each = if streamline { shown_each() } else { 1 };
-    (1_000_000.0 * f64::from(each) / cap).round() as u64
+    u64::from(if streamline { frame_interval_us() } else { shown_interval_us() })
 }
 
 /// Before a present: waits until the cap allows it, where Reflex does not

@@ -241,7 +241,8 @@ fn give(wanted: u8) {
     if GIVEN.load(Relaxed) == wanted && GIVEN_INTERVAL.load(Relaxed) == interval {
         return;
     }
-    if interval != 0 && GIVEN_INTERVAL.load(Relaxed) != interval {
+    // (Smooth pacing moves the limit every few seconds: said in the debug log only.)
+    if interval != 0 && GIVEN_INTERVAL.load(Relaxed) != interval && !crate::framecap::smoothing() {
         tracing::info!(
             interval_us = interval,
             fps = format_args!("{:.2}", 1e6 / f64::from(interval)),
