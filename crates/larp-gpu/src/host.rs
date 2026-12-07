@@ -13620,7 +13620,7 @@ impl Host {
                     let swap_chain = factory
                         .CreateSwapChainForHwnd(&self.queues[crate::queues::GRAPHICS], hwnd, &desc, None, None)?
                         .cast::<IDXGISwapChain3>()?;
-                    match crate::fsrfg::wrap(swap_chain, &self.queues[crate::queues::GRAPHICS]) {
+                    match crate::fsrfg::wrap(swap_chain, &self.queues[crate::queues::GRAPHICS], crate::streamline::nvidia_only(&self.device).is_ok()) {
                         Ok(amd) => amd,
                         Err(Some(ours)) => ours,
                         Err(None) => factory

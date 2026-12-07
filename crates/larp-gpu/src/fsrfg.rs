@@ -272,6 +272,7 @@ pub(crate) fn proxy() -> bool {
 pub(crate) fn wrap(
     swap_chain: windows::Win32::Graphics::Dxgi::IDXGISwapChain3,
     queue: &windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue,
+    nvidia: bool,
 ) -> Result<windows::Win32::Graphics::Dxgi::IDXGISwapChain3, Option<windows::Win32::Graphics::Dxgi::IDXGISwapChain3>> {
     use windows::Win32::Graphics::Dxgi::{IDXGISwapChain3, IDXGISwapChain4};
     if !proxy_asked() || proxy() {
@@ -282,6 +283,20 @@ pub(crate) fn wrap(
     // FSR frame generation is then paced by the layer, as with LARP_FSR_FG_PROXY off.
     if crate::streamline::active() {
         tracing::info!("FSR frame generation: AMD's swap chain not used, Streamline's is the swap chain (DLSS frame generation through it)");
+        return Err(Some(swap_chain));
+    }
+    // DLSS generating the frames (F10's generator, or the default on an NVIDIA card): AMD's
+    // swap chain would present and pace them too, two pacers over one another (uneven frames).
+    // FSR frame generation chosen later in the run is then paced by the layer.
+    let dlss_generates = match crate::dlssfg::asked_generator() {
+        1 => true,
+        2 => false,
+        _ => nvidia,
+    };
+    if dlss_generates {
+        tracing::info!(
+            "FSR frame generation: AMD's swap chain not used, DLSS generates the frames (F10's generator); FSR frame generation, if chosen later in this run, is paced by the layer"
+        );
         return Err(Some(swap_chain));
     }
     let Some(api) = ffx::api() else {

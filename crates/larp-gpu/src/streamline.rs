@@ -381,7 +381,7 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
 /// Streamline is NVIDIA's: on another card (AMD, Intel) it is not loaded.
 /// (larp-dilih's `crate::vendor::nvidia_only`, made here from the device's
 /// adapter.)
-fn nvidia_only(device: &ID3D12Device) -> Result<(), String> {
+pub(crate) fn nvidia_only(device: &ID3D12Device) -> Result<(), String> {
     use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, IDXGIAdapter1, IDXGIFactory4};
     // SAFETY: plain object creation and a query of our device's adapter.
     let vendor = unsafe {

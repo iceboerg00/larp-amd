@@ -254,6 +254,11 @@ pub fn ask_generator(which: Option<u32>) {
     );
 }
 
+/// The generator the settings named: 1 DLSS, 2 FSR, 0 the default.
+pub(crate) fn asked_generator() -> u32 {
+    ASKED_GENERATOR.load(Relaxed)
+}
+
 /// For the settings menu: how frame generation stands against what was
 /// asked for, and which generator generates; empty while none is asked for.
 pub fn status() -> String {
