@@ -258,6 +258,9 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "1" => Some(1.0),
             "2" => Some(2.0),
             "3" if s.target == Target::Upscaler => Some(3.0),
+            "3" if s.target == Target::FrameGenerator => Some(3.0),
+            // The larp-framegen build's name for Skodar.
+            t if s.target == Target::FrameGenerator && t.eq_ignore_ascii_case("streamline") => Some(3.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
         // A strength from 0 to 1, or off.
@@ -381,6 +384,7 @@ fn ours(target: Target, value: Option<f64>) {
             larp_core::i18n::set_language(tag);
         }
         Target::VramLimit => larp_gpu::cardmem::ask_percent(value.map_or(0, |v| v as u32)),
+        Target::MfgUnlock => larp_gpu::mfg_unlock::set(value == Some(1.0)),
         Target::Field { .. } | Target::OutputSize { .. } | Target::QualityPreset | Target::RtPreset | Target::Profile | Target::Launcher { .. } => {}
     }
 }
@@ -424,6 +428,7 @@ fn ours_status(target: Target) -> String {
         Target::Borderless => larp_gpu::borderless_status(),
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
+        Target::MfgUnlock => larp_gpu::mfg_unlock::status(),
         Target::Language | Target::FirstPerson | Target::DarnerMouse | Target::VehicleCamera | Target::QualityPreset | Target::RtPreset | Target::Profile | Target::VramLimit | Target::Launcher { .. } | Target::Field { .. } | Target::OutputSize { .. } => {
             String::new()
         }
@@ -770,6 +775,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::Borderless
             | Target::FrameGeneration
             | Target::FrameGenerator
+            | Target::MfgUnlock
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::DarnerMouse
@@ -818,6 +824,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::Borderless
             | Target::FrameGeneration
             | Target::FrameGenerator
+            | Target::MfgUnlock
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::DarnerMouse

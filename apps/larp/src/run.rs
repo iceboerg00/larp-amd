@@ -41,6 +41,10 @@ pub fn run(
     // pipeline (`larp_gpu::pipeline`, "wait for every pipeline").
     if let Some(heartbeat) = larp_loader::watchdog_heartbeat(image.base(), &prepared.original_hash) {
         larp_hle::modules::d3d12x::feed_watchdog_at(heartbeat);
+        // And from a stall watcher while a wait of ours is open
+        // (`LARP_FEED_ON_STALL=report|1`; unset: nothing).
+        larp_hle::stallfeed::our_waits_from(larp_hle::stallfeed::layer_waits);
+        larp_hle::stallfeed::start(heartbeat);
     }
     quiet_title_watchdog(image.base(), &prepared.original_hash);
     // The program is mapped from the copy `load` wrote: the file's bytes
@@ -179,6 +183,15 @@ pub fn run(
     // (e.g. AMD `amdxc64.dll`) is created, so the title's 32-bit descriptor
     // heap reservation always fits.
     larp_hle::modules::xmem::reserve_low4g_cushion();
+    // Release DualSense adaptive triggers and stop pad rumble if `run`
+    // returns normally or unwinds after startup (larp 1.2.0).
+    struct PadReleaseGuard;
+    impl Drop for PadReleaseGuard {
+        fn drop(&mut self) {
+            larp_hle::modules::gameinput::shutdown();
+        }
+    }
+    let _pad_release = PadReleaseGuard;
     // Which processors title threads run on, before anything starts one.
     larp_hle::modules::placement::start();
     // The settings file before the hooks that read it.
@@ -198,6 +211,10 @@ pub fn run(
     }
     larp_loader::report_crashes();
     larp_loader::log_crashes_to(temp.with_file_name("crashes.log"));
+    // Panics in hook bodies caught and counted (`LARP_HOOK_CATCH=report|1`);
+    // its counters, and the record-set guard's, in every crash report.
+    larp_hle::hookguard::start();
+    larp_loader::crash_lines_from(larp_hle::hookguard::crash_lines);
     larp_hle::modules::kernel::report_host_aborts();
     larp_hle::runtime::use_console_timers();
     // Every thread's stack when the title stops for good (the stall observer).
@@ -243,6 +260,18 @@ pub fn run(
     larp_hle::mouselook::install_for(&hash, image.base());
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { larp_hle::vehicle::install(&hash, image.base()) };
+    // Last of the hooks in the title's code, so that its byte checks see
+    // what every other hook left: the record-set guard
+    // (`LARP_RECSET_GUARD=report|1`; unset: nothing is changed). Only for
+    // the build the hook tables know; every byte relied on is compared
+    // first and nothing is placed on a difference.
+    {
+        let known = larp_game::hooks::hooks(&hash).is_some();
+        let size = image.info().size_of_image as usize;
+        // SAFETY: the image is mapped at its base, `size` bytes, and no
+        // title code runs yet.
+        unsafe { larp_hle::recguard::install(image.base(), size, known) };
+    }
     let late = LateDlls {
         host: resolver.host.clone(),
         title_dir: title_dir.to_owned(),
@@ -260,6 +289,7 @@ pub fn run(
         .join()
         .map_err(|_| anyhow::anyhow!("title main thread panicked"))??;
     println!("title exited with {code}");
+    larp_hle::hookguard::exit_summary();
     Ok(())
 }
 

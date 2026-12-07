@@ -259,8 +259,12 @@ fn submit_cut(this: This, lists: &[This]) {
         // Sent to the card and not waited for: their host sides are taken
         // from the title's lists (which it may reset before they have run)
         // and come back, with their tables' slots, when they are settled.
-        let (taken, order) = crate::list::detach(&lists[..first]);
-        host.execute_late(taken, order, crate::queues::for_kind(queue(this).kind), [0; 2]);
+        // (`LARP_SEND_AS_PREPARED`: in groups, each once prepared.)
+        let to = crate::queues::for_kind(queue(this).kind);
+        if !crate::host::sendprep::execute(host, &lists[..first], to, this as usize) {
+            let (taken, order) = crate::list::detach(&lists[..first]);
+            host.execute_late(taken, order, to, [0; 2]);
+        }
     } else if first > 0 {
         let now: Vec<_> = lists[..first]
             .iter()
@@ -801,6 +805,7 @@ extern "system" fn signal(this: This, fence: This, value: u64) -> HRESULT {
     let _zones = crate::submitzones::enter(crate::submitzones::Place::Signal);
     let _timed = crate::framewaits::call(crate::framewaits::Call::Signal);
     crate::framewaits::signalled(fence as usize, value);
+    crate::host::sendprep::title_signal(this as usize);
     // A queue that waits signals after what it holds.
     if hold(this, || Held::Signal(fence as usize, value)) {
         return S_OK;
@@ -1146,10 +1151,21 @@ extern "system" fn desc(this: This, out: *mut QueueDesc) {
     }
 }
 
+/// `SuspendX` and `ResumeX`: the title is suspended (PLM): what was sent
+/// runs out first (DelusionFix).
+extern "system" fn suspend(_: This) -> HRESULT {
+    crate::host::settle_for_suspend();
+    S_OK
+}
+
+extern "system" fn resume(_: This) -> HRESULT {
+    S_OK
+}
+
 /// The queue methods by their slot in older titles' queues (the 2020-era
 /// layout): IUnknown 3, object 4, device child 1, queue 26 (12 as on PC,
 /// then console ones).
-const METHODS: [(usize, *const ()); 14] = [
+const METHODS: [(usize, *const ()); 16] = [
     (0, query as *const ()),
     (2, release as *const ()),
     (7, object::parent_device as *const ()), // 0x38
@@ -1160,6 +1176,8 @@ const METHODS: [(usize, *const ()); 14] = [
     (14, signal as *const ()),               // 0x70
     (15, wait as *const ()),                 // 0x78
     (16, timestamp_frequency as *const ()),  // 0x80
+    (21, suspend as *const ()),              // 0xa8 (newer 0xb8)
+    (22, resume as *const ()),               // 0xb0 (newer 0xc0)
     (26, desc as *const ()),                 // 0xd0
     // 29 (0xe8) `CopyPageMappingsBatchX`: the title's streaming pager calls
     // it, and it does not run (`crate::pager`); a call is said by the

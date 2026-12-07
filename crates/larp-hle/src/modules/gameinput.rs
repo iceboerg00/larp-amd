@@ -29,6 +29,7 @@ use crate::{HleExport, HleModule};
 // `mouse` the stand-in without a bindings file (`LARP_CONTROLS`).
 pub(crate) mod menumouse;
 pub(crate) mod mnk;
+mod haptics;
 mod mouse;
 mod padcursor;
 pub(crate) use mnk::aim_settings;
@@ -38,6 +39,7 @@ pub(crate) fn f10_open() -> bool {
     mnk::MENU_OPEN.load(Ordering::Relaxed)
 }
 mod playstation;
+mod ps5_trigger;
 mod script;
 mod sdl;
 mod stats;
@@ -54,9 +56,51 @@ pub fn bound_prompt_keys() -> Option<Vec<(larp_core::pad::PadControl, Vec<u8>)>>
     mnk::prompt_keys()
 }
 
-/// Installs the DualSense adaptive-trigger hook when `LARP_DS_TRIGGERS=1` is set.
+/// Stops rumble and releases DualSense adaptive trigger resistance on all open
+/// PlayStation pads before process exit (larp 1.2.0, #875).
+pub fn stop_playstation_rumble() -> bool {
+    playstation::stop_rumble()
+}
+
+/// Installs the DualSense adaptive-trigger, R2 vehicle notch, PS5 rumble
+/// curve, dynamic light bar and USB PadHaptics hooks (on by themselves while
+/// a PlayStation pad is connected; `LARP_DS_TRIGGERS=0` turns them off), and
+/// a console control handler so Ctrl+C or closing the console releases
+/// active triggers. From larp 1.2.0, by way of CNF's larp.
 pub fn install_dualsense_triggers() {
     playstation::install_hook();
+    haptics::install();
+    install_console_ctrl_handler();
+}
+
+/// Releases DualSense adaptive triggers (`0x05`), stops rumble motors on all
+/// connected PlayStation and XInput pads, and stops USB PadHaptics streaming.
+/// Safe to call from any exit path, more than once.
+pub fn shutdown() {
+    haptics::stop();
+    playstation::stop_rumble();
+    host::stop_xinput_rumble();
+}
+
+fn install_console_ctrl_handler() {
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
+    }
+    unsafe extern "system" fn on_ctrl(ctrl_type: u32) -> i32 {
+        // CTRL_C_EVENT (0), CTRL_BREAK_EVENT (1), CTRL_CLOSE_EVENT (2).
+        if ctrl_type <= 2 {
+            shutdown();
+        }
+        0 // FALSE: the default handler runs next, after the pads are released.
+    }
+    INSTALLED.call_once(|| {
+        // SAFETY: a handler for the process's lifetime.
+        unsafe {
+            SetConsoleCtrlHandler(Some(on_ctrl), 1);
+        }
+    });
 }
 
 /// The documented errors.
@@ -445,7 +489,7 @@ impl Device {
             supported_input: kind(index),
             // Low and high frequency.
             rumble_motors: if index < PADS {
-                if playstation::enabled() { 0xF } else { 0x3 }
+                if playstation::hooks_enabled() { 0xF } else { 0x3 }
             } else {
                 0
             },
@@ -1468,6 +1512,18 @@ mod host {
     const EMPTY_SLOT_RECHECK: Duration = Duration::from_secs(1);
     /// Per host slot: a pad was there when it was last asked about.
     static CONNECTED: [std::sync::atomic::AtomicBool; PADS] = [const { std::sync::atomic::AtomicBool::new(false) }; PADS];
+
+    /// Stops the motors of every XInput pad last seen connected, at exit
+    /// (larp 1.2.0). Harmless more than once.
+    pub(super) fn stop_xinput_rumble() {
+        let zero = XINPUT_VIBRATION { wLeftMotorSpeed: 0, wRightMotorSpeed: 0 };
+        for (slot, connected) in CONNECTED.iter().enumerate() {
+            if connected.load(std::sync::atomic::Ordering::Acquire) {
+                // SAFETY: a valid vibration; an empty slot just fails.
+                unsafe { XInputSetState(slot as u32, &zero) };
+            }
+        }
+    }
     /// A trigger pressed past this counts as down in the edge lines.
     const TRIGGER_DOWN: u8 = 128;
 

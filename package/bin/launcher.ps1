@@ -359,6 +359,9 @@ Add-Choice 'frame_pacing' 'Frame pacing' @(@('The cap alone (as fast as it can, 
 Add-Choice 'weather' 'Weather fix' @(@('Off (the game''s)', 'off'), @('Classic (rain, storms and fog come back)', 'classic')) 'off' 'In this game version the weather gets stuck on the same sunny days. Classic walks it through every weather type over time (seasons and story chapters are not followed). After ZiZc3''s VI-Patch, via CNF''s larp. Takes effect at the next start.' | Out-Null
 Add-Choice 'aim_vignette' 'Aim and speed vignette' @(@('On (the game''s)', 'on'), @('Off', 'off')) 'on' 'The black vignette the game draws when you aim or move fast. After ZiZc3''s VI-Patch, via Darner and CNF''s larp.' | Out-Null
 Add-Choice 'lens_flare' 'Lens flare' @(@('On (the game''s)', 'on'), @('Off', 'off')) 'on' 'The game''s lens flares. After ZiZc3''s VI-Patch, via Darner and CNF''s larp.' | Out-Null
+Add-Choice 'ds_triggers' 'PS5 adaptive triggers' @(@('Auto (with a PlayStation pad)', 'auto'), @('Off', 'off')) 'auto' 'The DualSense''s adaptive triggers, the R2 throttle notch and the PS5 rumble curve from the game''s PS5 build. From larp 1.2.0, via CNF''s larp.' | Out-Null
+Add-Choice 'ds_haptics' 'PS5 haptics' @(@('Auto (with a PlayStation pad)', 'auto'), @('Off', 'off')) 'auto' 'The PS5 build''s haptic sounds on the DualSense''s actuators (USB). From larp 1.2.0, via CNF''s larp.' | Out-Null
+Add-Choice 'ds_lightbar' 'PS5 light bar' @(@('As the game sets it', 'game'), @('Off', 'off'), @('Red', 'red'), @('Amber', 'amber'), @('Magenta', 'magenta'), @('White', 'white')) 'game' 'The DualSense''s light bar colour.' | Out-Null
 Add-Choice 'pad_hides_cursor' 'Hide cursor on controller' @(@('On', 'on'), @('Off', 'off')) 'on' 'In fullscreen the mouse cursor hides while you play on a controller; moving the mouse or pressing a key shows it again. From CNF''s larp.' | Out-Null
 Add-Choice 'darner_mouse' 'Mouse and keyboard' @(@('Off (gamepad)', 'off'), @('On (keys from the Controls tab)', 'on')) 'off' 'Gimzzy''s mouse and keyboard: the mouse turns the camera and aims 1:1, points and clicks in menus and drags the map. Keys on the Controls tab. F2 frees the pointer. Off: gamepads only.' | Out-Null
 Add-Choice 'precompile' 'Precompile before start' $onOff 'on' 'Before the game starts, builds the shaders earlier runs used (only after an update or a change of option), so they are not built while you play. Off: they are built at the first loading screen instead.' | Out-Null
@@ -401,7 +404,7 @@ Add-Label 'Which upscaler and frame generator run, and each maker''s own options
 $script:page = New-Page 'In-game (F10)'
 $notSaved = @('resolution', 'borderless', 'vehicle_camera', 'vram_limit', 'profile_quality', 'language')
 $notHere = @('resolution', 'borderless', 'vehicle_camera', 'vram_limit', 'profile_quality', 'language',
-    'upscaler', 'upscaler_mode', 'upscaler_sharpening', 'frame_generation', 'frame_generator', 'rr_mode', 'rr_preset', 'reflex', 'antilag2')
+    'upscaler', 'upscaler_mode', 'upscaler_sharpening', 'frame_generation', 'frame_generator', 'rr_mode', 'rr_preset', 'reflex', 'antilag2', 'dlss_mfg_unlock')
 $visualDir = Join-Path $presetDir 'visual'
 $presetRows = @('quality_preset', 'rt_preset')
 Start-Column 0
@@ -677,6 +680,7 @@ Add-Heading 'DLSS frame generation and Reflex'
 Add-MakerPick 'frame_generator' 'Frame generator' @(, @('DLSS frame generation', 'dlss')) 'Not DLSS (another maker''s)' 'NVIDIA''s generator: 2x to 4x on RTX 50 (the multiplier is on the Game tab). Works with either upscaler.'
 Add-Choice 'streamline' 'NVIDIA Streamline' @(@('Off: DLSS frame generation through NGX (default)', 'off'), @('On: through Streamline', 'on')) 'off' 'How DLSS frame generation runs. Off (default): through NGX, the tested path. On: through NVIDIA''s Streamline (bin\streamline); it turns Reflex on while it runs, as it needs it. Try it if NGX frame generation paces badly.' | Out-Null
 Add-RowChoice 'reflex'
+Add-RowChoice 'dlss_mfg_unlock' 'RTX 40 cards: lets DLSS frame generation make 3x and 4x (NVIDIA''s model and Streamline changed in memory; nothing changes if their versions do not match). Needs Streamline on (above). RTX 40 has no hardware pacing past 2x. RTX 50 has it already. From CNF''s larp.'
 Add-Label 'The NVIDIA shader heap and the GPU preference are on the Setup tab.' $script:y 10 525 $true 20 | Out-Null
 Start-Column 570
 $script:y = $top
@@ -725,6 +729,7 @@ Add-Label 'Intel CPUs with E-cores that stutter: CPU cores = Free on the Perform
 $script:page = New-Page 'Diagnostics'
 Start-Column 0
 Add-Heading 'Any card: for crash reports and tests'
+Add-Choice 'guards' 'Stability guards' @(@('On (default)', 'on'), @('Off (to test a problem)', 'off')) 'on' 'Hang and crash guards and the copy group, from a public larp smoothness patch via CNF''s larp: a stuck lookup bounded, a record set kept under its limit, card waits timed, a panic in a hook caught, small copies from standing heaps and made ahead, lists sent as each is ready.' | Out-Null
 Add-Choice 'gpu_debug' 'GPU crash data' @(@('Off', 'off'), @('On', 'on')) 'off' 'Records how far the card came, so a "device removed" crash names the shader in logs\play.log. Costs speed: on only to send a crash log (Zip logs).' | Out-Null
 Add-Choice 'fg_hudless' 'Frame generation without HUD' @(@('Off', 'off'), @('On (HUD does not ghost)', 'on')) 'off' 'Generated frames are made from the picture without the HUD, so the HUD does not smear. One crash report at a cutscene with it on (RX 9000).' | Out-Null
 Add-Choice 'leave_out' 'Shaders left out' @(, @('None', 'none')) 'none' 'Shader hashes from a crash log to skip, to test a crash: written in options.ini as leave_out = hash,hash.' | Out-Null

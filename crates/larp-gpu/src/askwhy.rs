@@ -24,8 +24,9 @@
 //! or more is listed, and every copy that asked at all by the kind of
 //! creation at its start. Logged in the frame lines ([`report`]).
 //!
-//! Outside diagnostics builds only [`Who`] and a zero-sized [`Ask`] exist,
-//! so that the callers need no conditions.
+//! Outside diagnostics builds only [`Who`] and an [`Ask`] of who asked
+//! (one byte: `crate::cardmem::placeline` reads it) exist, so that the
+//! callers need no conditions.
 
 #![cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
 
@@ -91,7 +92,8 @@ const WHO_WORDS: [&str; WHOS] = [
 /// outside diagnostics builds.
 #[derive(Clone, Copy)]
 pub(crate) struct Ask {
-    #[cfg(feature = "diagnostics")]
+    /// Kept in every build: `LARP_PLACE_LINE` (`crate::cardmem::placeline`)
+    /// classes the copies left in the PC's memory by who asks for them.
     who: Who,
     /// `u64::MAX`: unknown.
     #[cfg(feature = "diagnostics")]
@@ -108,8 +110,8 @@ impl Ask {
     #[cfg(not(feature = "diagnostics"))]
     #[inline]
     pub(crate) fn new(who: Who, declared: Option<u64>) -> Ask {
-        let _ = (who, declared);
-        Ask {}
+        let _ = declared;
+        Ask { who }
     }
 
     /// Declaring `bytes`.
@@ -131,7 +133,6 @@ impl Ask {
     }
 
     /// Who asked.
-    #[cfg(feature = "diagnostics")]
     pub(crate) fn who(&self) -> Who {
         self.who
     }

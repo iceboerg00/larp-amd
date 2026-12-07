@@ -96,6 +96,22 @@ fn title_output() -> String {
     said.iter().map(|l| format!("  title said: {l}\n")).collect()
 }
 
+/// Registered crash-line functions ([`crash_lines_from`]).
+const LINES_MOST: usize = 8;
+static LINES: [std::sync::atomic::AtomicUsize; LINES_MOST] = [const { std::sync::atomic::AtomicUsize::new(0) }; LINES_MOST];
+static LINES_TAKEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Adds `f` to every crash report: it is called with the report's line
+/// writer after the stack (counters and recent events of a guard that is
+/// on). Eight at most; later ones are ignored. Call before title code runs.
+pub fn crash_lines_from(f: fn(&mut dyn FnMut(String))) {
+    use std::sync::atomic::Ordering;
+    let i = LINES_TAKEN.fetch_add(1, Ordering::AcqRel);
+    if i < LINES_MOST {
+        LINES[i].store(f as usize, Ordering::Release);
+    }
+}
+
 /// Installs the handlers; call once before running title code.
 pub fn report_crashes() {
     unsafe extern "system" fn filter(info: *const EXCEPTION_POINTERS) -> i32 {
@@ -543,6 +559,18 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
                 line(crate::tls_watch::at_assertion(block));
             }
         }
+    }
+    // Lines of registered modules (`crash_lines_from`): counters and recent
+    // events of guards that were on. A panic in one is caught (this runs in
+    // an exception filter) and the rest still print.
+    for i in 0..LINES_TAKEN.load(std::sync::atomic::Ordering::Acquire).min(LINES_MOST) {
+        let f = LINES[i].load(std::sync::atomic::Ordering::Acquire);
+        if f == 0 {
+            continue;
+        }
+        // SAFETY: stored by `crash_lines_from` from a function of this type.
+        let f = unsafe { std::mem::transmute::<usize, fn(&mut dyn FnMut(String))>(f) };
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut line)));
     }
     if to_file {
         let said = title_output();

@@ -59,6 +59,8 @@ pub enum Target {
     FrameGeneration,
     /// What generates them (`larp_gpu::dlssfg`): 1 DLSS, 2 FSR.
     FrameGenerator,
+    /// DLSS multi frame generation past 2x on RTX 40 cards (`larp_gpu::mfg_unlock`): 0 off, 1 on.
+    MfgUnlock,
     /// The levels below the title's choice every streamed texture is asked
     /// for (`larp_gpu::cardmem` `ask_texture_drop`): 0 to 2.
     TextureDetail,
@@ -114,6 +116,7 @@ impl Target {
             Target::AntiLag2 => Some("off"),
             Target::FrameGeneration => Some("off"),
             Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
+            Target::MfgUnlock => Some("off"),
             Target::TextureDetail => Some("full"),
             Target::Language => Some("English"),
             Target::FirstPerson => Some("off"),
@@ -143,6 +146,7 @@ impl Target {
             | Target::Borderless
             | Target::FrameGeneration
             | Target::FrameGenerator
+            | Target::MfgUnlock
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::DarnerMouse
@@ -502,11 +506,21 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generator",
         page: Page::Picture,
         label: "Frame generator",
-        about: "What generates the pictures between the title's frames: NVIDIA DLSS frame generation, or AMD FSR's. Either works with either upscaler.",
+        about: "What generates the pictures between the title's frames: NVIDIA DLSS frame generation (through NVIDIA Streamline, which shows and paces them; RTX 40 and 50 cards) or AMD FSR's (any card; shown by the layer), or Skodar: DLSS frame generation through NVIDIA Streamline as the larp-framegen build drives it (RTX 40 and 50; Streamline's files in the streamline folder; taken at the next start). Each works with either upscaler; DLSS on an AMD or Intel card gives FSR's.",
         target: Target::FrameGenerator,
-        choices: &[c("dlss", 1.0), c("fsr", 2.0)],
+        choices: &[c("dlss", 1.0), c("fsr", 2.0), c("skodar", 3.0)],
         when: When::Now,
         env: Some("LARP_FRAME_GENERATOR"),
+    },
+    Setting {
+        key: "dlss_mfg_unlock",
+        page: Page::Picture,
+        label: "DLSS multi frame generation on RTX 40",
+        about: "On an RTX 40 card: lets DLSS frame generation make 3x and more, as the MFG Unlocker does (Streamline's maximum and one check of NVIDIA's model changed in memory; nothing changes if their versions do not match). Takes effect at the next start. RTX 40 has no hardware pacing for more than 2x: pacing and latency may be worse. RTX 50 cards have it already. From CNF's larp.",
+        target: Target::MfgUnlock,
+        choices: &[c("off", 0.0), c("on", 1.0)],
+        when: When::Now,
+        env: Some("LARP_DLSSG_UNLOCK"),
     },
     Setting {
         key: "reflex",
@@ -616,7 +630,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "motion_blur",
         page: Page::Picture,
         label: "Motion blur",
-        about: "The title's motion blur.",
+        about: "The title's motion blur. Off (or the game menu's slider at 0) runs as the least blur, under a pixel: fully off gives a blocky, black or broken picture here (LARP_MOTION_BLUR_ZERO=1 keeps it fully off).",
         // advancedGraphics.motionBlur: frame_settings_apply_motion_blur.
         target: field(0x56C, Kind::Bool),
         choices: SWITCH,

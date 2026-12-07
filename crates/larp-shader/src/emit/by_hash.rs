@@ -443,7 +443,39 @@ pub(super) fn stripped_gone(c: &Container) -> bool {
 }
 
 fn stripped_gone_of(h: u64) -> bool {
+    if tiled_shadow_pairs() && h != TILED_SHADOW_PAIRS_KEEP_STRIPPED && TILED_SHADOW_PAIRS.contains(&h) {
+        return false;
+    }
     STRIPPED_GONE.contains(&h)
+}
+
+/// The tiled shadow programs that `LARP_TILED_SHADOWS=pairs` runs with two console lanes to a
+/// host thread ([`Rule::LanePairs`]) before any other form, as Bellic (2026.12.07, its
+/// `by_hash/whole.rs`) has them. Two reports disagree on which form leaves 16 x 16 blocks in
+/// the shadows on a 32-lane card: the stripped form here (the default) was taken because lane
+/// pairs gave dark blocks on foliage, fences and clothes on an RTX 4080 under Proton
+/// (larp-dilih); Bellic saw the stripped form give "staircase" blocks in local-light shadows
+/// on an RTX 5070 Ti (driver 621.24, its issue #391) and lane pairs remove them. The switch is
+/// for an A/B on the player's own card. Each program's cache key follows the switch
+/// ([`rules_for`]), so flipping it retranslates these programs only.
+const TILED_SHADOW_PAIRS: &[u64] = &[
+    0x804b342cb4b9d1e9, // CS_ShadowRenderTiledMiscCB
+    0xf133e35efed2a48a, // CS_ShadowRenderTiledCascadesAlphaCBPPPC
+    0x20b78ee12ecdb57d, // CS_ShadowRenderTiledCascadesCBPPPC
+    0xce79e9eba7ae0348, // CS_ShadowRenderTiledCascadesPPPC
+    0xfa0bd10a35bfef3c, // CS_ShadowRenderTiledMiscAlphaPPPC
+    0x922e1d0ee1e19a85, // CS_ShadowRenderTiledCascadesAlphaCB
+    0xbe6ce5d849d51127, // CS_ShadowRenderTiledCascadesCB
+];
+
+/// The one of [`TILED_SHADOW_PAIRS`] that Bellic keeps among the stripped programs too (its
+/// form should lane pairs not translate).
+const TILED_SHADOW_PAIRS_KEEP_STRIPPED: u64 = 0x804b342cb4b9d1e9;
+
+/// `LARP_TILED_SHADOWS=pairs` (read once): [`TILED_SHADOW_PAIRS`] take lane pairs.
+fn tiled_shadow_pairs() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_TILED_SHADOWS").is_ok_and(|v| v.trim().eq_ignore_ascii_case("pairs")))
 }
 
 /// The hash `c` is known by, as a number (its 16 hex digits).
@@ -458,6 +490,9 @@ pub(super) fn rule(c: &Container) -> Option<Rule> {
 }
 
 fn rule_of(h: u64) -> Option<Rule> {
+    if tiled_shadow_pairs() && TILED_SHADOW_PAIRS.contains(&h) {
+        return Some(Rule::LanePairs);
+    }
     WHOLE.iter().find(|e| e.0 == h).map(|e| e.1)
 }
 
@@ -602,6 +637,22 @@ impl Feed {
         self.usize(items.len());
         for item in items {
             each(self, item);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No program has two whole-program rules or two idle-LDS entries (DelusionFix 1.5.2).
+    #[test]
+    fn wave_rules_and_idle_lds_tables_have_unique_hashes() {
+        for hashes in [WHOLE.iter().map(|entry| entry.0).collect::<Vec<_>>(), IDLE_LDS_READS.to_vec()] {
+            let mut seen = std::collections::HashSet::new();
+            for hash in hashes {
+                assert!(seen.insert(hash), "duplicate lowering rule for {hash:016x}");
+            }
         }
     }
 }

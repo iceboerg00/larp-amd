@@ -11,6 +11,7 @@ The first larp frontier release, on iceboerg00's 4.5.1. Shader recompile: yes.
 Sources of every port: `CREDITS.md`.
 
 ### Added
+- Stability guards and smoothness work, on by default (launcher: Diagnostics > Stability guards): hang and crash guards, small copies from standing heaps and made ahead, lists sent as each is ready, recording threads on their own fast cores, idle upload memory given back, fewer shadow pipelines (dynamic depth bias), faster shader translation. PS5 controller: adaptive triggers, haptics, R2 notch, light bar. RTX 40: DLSS multi frame generation through Streamline (NVIDIA tab). From CNF's larp 2026-12-07 (`CREDITS.md`). Shaders translate again once.
 - Weather fix (Classic), aim/speed vignette and lens flare toggles, cursor hidden on controller in fullscreen (launcher Game tab, F10 Launcher page, `options.ini`); short key taps no longer missed; DelusionFix's wave32 tile-list allocation patch. Ported from CNF's larp 2026-12-06e (`CREDITS.md`).
 - Launcher (`launcher.cmd`, `package/bin/launcher.ps1`) in place of `configure.cmd`, with an In-game (F10) tab
   that reads and writes the game's `settings.ini`, visual presets, Card fixes grouped by maker.
@@ -26,6 +27,7 @@ Sources of every port: `CREDITS.md`.
 - `tools/package.ps1`, `tools/make-runtime-zip.ps1`, `package/runtime.sha256` and the GitHub Actions build.
 
 ### Fixed
+- White screen after the game destroys its window: the swap chain is made again (DelusionFix 1.5.0). Audio slowing down and crackling over long sessions: denormals flushed as on the console (DelusionFix).
 - Blocky shadows and dark skin after a restart on NVIDIA: static samplers made in one fixed order and part of each cached pipeline's name (DelusionFix 1.5.2; one pipeline rebuild). Square reflections on NVIDIA: larpcity #1691's wave32 lighting and reflection rules; the game's TAA kept under DLSS/FSR for their camera jitter (`LARP_BYPASS_GAME_TAA=1` turns it off).
 - Long frames from buffer copies made at the draw: made ahead by a worker when the title writes the view (`LARP_BUFFER_AHEAD`, on; after a public larp smoothness patch). On processors without the console's AMD-only instructions (Intel), the busiest ones are replaced on first fault instead of emulated 25,000+ times a second (CNF's larp, after larp-dilih).
 - Blocky smoke, fire and blood: `v_interp_p2_f16` obeys omod, clamp and the high-half write (Gimzzy). Shaders translate again once.

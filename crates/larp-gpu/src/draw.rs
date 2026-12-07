@@ -405,8 +405,9 @@ pub(crate) struct State {
     /// ([`State::note_views`]).
     #[cfg(feature = "diagnostics")]
     views: Views,
-    /// What the host list has: pipeline, root signature, heaps.
+    /// What the host list has: pipeline, dynamic depth bias, root signature, heaps.
     host_pipeline: usize,
+    host_depth_bias: Option<[f32; 3]>,
     /// Graphics, compute.
     host_roots: [usize; 2],
     /// The root arguments the host list has under those root signatures.
@@ -2091,6 +2092,7 @@ impl State {
             #[cfg(feature = "diagnostics")]
             views,
             host_pipeline,
+            host_depth_bias,
             host_roots,
             sent: _,
             host_heaps,
@@ -2151,6 +2153,7 @@ impl State {
         #[cfg(feature = "diagnostics")]
         views.reuse();
         *host_pipeline = 0;
+        *host_depth_bias = None;
         *host_roots = [0; 2];
         *host_heaps = [0; 2];
         *heap_tables = [(0, [0; 2], 0); 2];
@@ -3048,7 +3051,8 @@ impl State {
         }
         // By host object: a title pipeline released and another made at its
         // address is another host pipeline (the list keeps the old one).
-        if self.host_pipeline != p.pso.as_raw() as usize {
+        let changed_pipeline = self.host_pipeline != p.pso.as_raw() as usize;
+        if changed_pipeline {
             // SAFETY: an open list and a live pipeline.
             unsafe { l.SetPipelineState(&p.pso) };
             self.host_pipeline = p.pso.as_raw() as usize;
@@ -3056,6 +3060,16 @@ impl State {
             // The title may release the pipeline before it submits the list.
             list.keep(&p.pso);
             list.keep(&p.root);
+        // Dynamic depth bias (DelusionFix): biased shadow pipelines share one
+        // host pipeline, the bias set on the list.
+        if let Some(bias) = p.depth_bias
+            && (changed_pipeline || self.host_depth_bias != Some(bias))
+            && let Some(list9) = list.list9.as_ref()
+        {
+            // SAFETY: an open list whose PSO has dynamic depth bias enabled.
+            unsafe { list9.RSSetDepthBias(bias[0], bias[1], bias[2]) };
+            self.host_depth_bias = Some(bias);
+        }
         }
         for stage in &p.stages {
             let t = stage.translated();

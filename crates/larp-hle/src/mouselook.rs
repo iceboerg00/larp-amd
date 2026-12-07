@@ -168,7 +168,7 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
     }
     let _ = std::panic::catch_unwind(|| {
         let base = BASE.load(Ordering::Relaxed);
-        let sens = f32::from_bits(SENS_BITS.load(Ordering::Relaxed));
+        let sens = f32::from_bits(SENS_BITS.load(Ordering::Relaxed)) * f32::from_bits(AIM_SCALE_BITS.load(Ordering::Relaxed));
         // SAFETY: `block` is the live `LookInputBlock` the look just filled;
         // the engine clock lies in the image's data.
         unsafe {
@@ -195,8 +195,37 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
     });
 }
 
+/// The mouse is on a stick, not the look (`mnk`: flying with `FlyMouse`, a
+/// puzzle drag key held): the counts wait for [`take_raw`] instead.
+static DIVERTED: AtomicBool = AtomicBool::new(false);
+/// The look's sensitivity is multiplied by this (`AdsSensitivity` while
+/// aiming a weapon on foot; 1 otherwise).
+static AIM_SCALE_BITS: AtomicU32 = AtomicU32::new(0x3f80_0000);
+
+/// Sends the mouse's counts to [`take_raw`] (`on`) or back to the look.
+pub fn divert(on: bool) {
+    if DIVERTED.swap(on, Ordering::Relaxed) != on {
+        RAW_DX.store(0, Ordering::Relaxed);
+        RAW_DY.store(0, Ordering::Relaxed);
+    }
+}
+
+/// The counts gathered since the last call while [`divert`]ed.
+pub fn take_raw() -> (i32, i32) {
+    (RAW_DX.swap(0, Ordering::AcqRel), RAW_DY.swap(0, Ordering::AcqRel))
+}
+
+/// The look's sensitivity multiplier now (`AdsSensitivity`).
+pub fn set_aim_scale(scale: f32) {
+    let scale = if scale.is_finite() { scale.clamp(0.1, 2.0) } else { 1.0 };
+    AIM_SCALE_BITS.store(scale.to_bits(), Ordering::Relaxed);
+}
+
 /// The counts for one run of the look on `block`.
 fn take_delta(block: usize) -> (i32, i32) {
+    if DIVERTED.load(Ordering::Relaxed) {
+        return (0, 0);
+    }
     let now = now_us();
     let last = LAST_LOOK_US.swap(now, Ordering::Relaxed);
     if !CAPTURED.load(Ordering::Relaxed)

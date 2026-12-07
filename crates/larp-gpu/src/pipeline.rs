@@ -901,7 +901,7 @@ pub(crate) extern "system" fn create_stream(
     {
         // SAFETY: inside the stream the title passes.
         let kind = unsafe { desc.stream.add(at).cast::<u32>().read_unaligned() };
-        let Some((size, stage)) = subobject(kind) else {
+        let Some((padded, stage)) = subobject(kind) else {
             tracing::warn!(
                 kind,
                 at,
@@ -957,6 +957,8 @@ static FUNCTIONS: Table<24> = {
 mod blobs;
 mod created;
 pub(crate) mod host;
+/// NVIDIA static samplers made first in a fixed order (DelusionFix 1.5.2, after Darner and larpcity/larp #1858).
+pub(crate) mod samplers;
 mod make;
 mod samplers;
 /// `larp precompile` (ported from larp-dilih).

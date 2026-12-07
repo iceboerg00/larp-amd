@@ -7,6 +7,7 @@ mod advisor;
 mod agility;
 mod census;
 mod copyback;
+mod defaults;
 mod display_mode;
 mod effects;
 mod heap_events;
@@ -188,7 +189,11 @@ enum Console {
 }
 
 fn main() -> Result<()> {
+    // First, while no thread of ours exists and before anything reads a
+    // `LARP_` switch: the ported guards' defaults for `run` (`defaults.rs`).
+    let defaulted = defaults::apply();
     larp_core::logging::init();
+    defaults::say(&defaulted);
     larp_tracy::thread_name("larp-main");
     larp_tracy::wait_for_profiler();
     let cli = Cli::parse();

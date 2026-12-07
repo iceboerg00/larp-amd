@@ -54,6 +54,10 @@ $spec = [ordered]@{
     aim_vignette    = @('on', '^(on|off)$', 'on or off')
     lens_flare      = @('on', '^(on|off)$', 'on or off')
     pad_hides_cursor = @('on', '^(on|off)$', 'on or off')
+    ds_triggers     = @('auto', '^(auto|off)$', 'auto or off')
+    ds_haptics      = @('auto', '^(auto|off)$', 'auto or off')
+    ds_lightbar     = @('game', '^(game|off|red|amber|magenta|white|#?[0-9a-fA-F]{6})$', 'game, off, a colour name or RRGGBB')
+    guards          = @('on', '^(on|off)$', 'on or off')
     monitor         = @('primary', '^(primary|[1-9]|\\\\\.\\display[0-9]+)$', 'primary, a number (1, 2, ...) or a device name as \\.\DISPLAY2')
     borderless      = @('menu', '^(menu|on|off)$', 'menu, on or off')
     prompts         = @('auto', '^(auto|xbox|playstation|keys)$', 'auto, xbox, playstation or keys')
@@ -219,6 +223,13 @@ if ($opt['weather'] -eq 'classic') { $env:LARP_WEATHER = 'classic' }
 if ($opt['aim_vignette'] -eq 'off') { $env:LARP_NO_AIM_VIGNETTE = '1' }
 if ($opt['lens_flare'] -eq 'off') { $env:LARP_NO_LENS_FLARE = '1' }
 if ($opt['pad_hides_cursor'] -eq 'off') { $env:LARP_PAD_HIDES_CURSOR = '0' }
+# PS5 controller (larp 1.2.0 via CNF's larp): adaptive triggers, haptics and the light bar,
+# on by themselves while a PlayStation pad is connected.
+if ($opt['ds_triggers'] -eq 'off') { $env:LARP_DS_TRIGGERS = '0' }
+if ($opt['ds_haptics'] -eq 'off') { $env:LARP_DS_HAPTICS = '0' }
+if ($opt['ds_lightbar'] -ne 'game') { $env:LARP_DS_LIGHTBAR = $opt['ds_lightbar'] }
+# The stability guards and the copy group (cnf-extras via CNF's larp), on by default in larp.exe.
+if ($opt['guards'] -eq 'off') { $env:LARP_DEFAULTS = 'off' }
 # The monitor the game opens on (its refresh sets the frame cap's auto).
 if ($opt['monitor'] -ne 'primary') { $env:LARP_MONITOR = $opt['monitor'] }
 # Streamline's swap chain and Intel's cannot both be the swap chain: XeSS frame generation, asked

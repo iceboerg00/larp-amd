@@ -217,6 +217,12 @@ fn made() -> Option<&'static Ready> {
     READY.get().and_then(Option::as_ref)
 }
 
+/// Whether host hardware ray tracing has been set up (`crate::barriers`
+/// widens scoped copy waits to its stages then; DelusionFix 1.5.2).
+pub(crate) fn active() -> bool {
+    made().is_some()
+}
+
 fn make_ready() -> Option<Ready> {
     let _zone = larp_tracy::zone!("ray tracing: set-up");
     let host = host()?;

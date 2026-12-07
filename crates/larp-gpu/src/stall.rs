@@ -244,9 +244,83 @@ fn after_s() -> u64 {
     *S.get_or_init(|| std::env::var("LARP_STALL_S").ok().and_then(|v| v.parse().ok()).unwrap_or(20))
 }
 
+/// Whether a thread of ours is in one of the layer's own waits now: any slot
+/// noting something other than [`Doing::Nothing`] or [`Doing::Idle`] (a
+/// lock of ours, the card, the line of submissions, a wide refresh, a
+/// pipeline made or waited for, a guard fault's handler). For the title's
+/// watchdog feed (`larp-hle` stallfeed, `LARP_FEED_ON_STALL`): relaxed
+/// loads of at most [`SLOTS`] words, called once a second.
+pub fn our_wait_open() -> bool {
+    let taken = (TAKEN.load(Relaxed) as usize).min(SLOTS);
+    SLOT[..taken].iter().any(|s| !matches!(Doing::from(s.what.load(Relaxed)), Doing::Nothing | Doing::Idle))
+}
+
+/// The layer's end-of-run summary lines ([`on_exit`]), and the other
+/// crate's summary that runs them too ([`exit_summary_from`]).
+static EXIT_FNS: std::sync::Mutex<Vec<fn()>> = std::sync::Mutex::new(Vec::new());
+static EXIT_FIRST: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// Adds `f` to the end-of-run summaries ([`exit_summaries`]); callers add
+/// theirs once.
+pub(crate) fn on_exit(f: fn()) {
+    EXIT_FNS.lock().unwrap_or_else(|e| e.into_inner()).push(f);
+}
+
+/// Every end-of-run summary of this crate ([`on_exit`]: card waits), once
+/// a run; later calls do nothing. Each under `catch_unwind`.
+pub fn exit_summaries() {
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if DONE.swap(true, Relaxed) {
+        return;
+    }
+    let fns = EXIT_FNS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for f in fns {
+        let _ = std::panic::catch_unwind(f);
+    }
+}
+
+/// `f` (the runtime crate's whole summary, which calls [`exit_summaries`]
+/// itself) is what the C runtime's exit runs ([`start`] registers it at
+/// the first frame).
+pub fn exit_summary_from(f: fn()) {
+    let _ = EXIT_FIRST.set(f);
+}
+
+/// At the C runtime's exit: registered at the first frame, after the
+/// loader's own exit function (which ends every other thread and detaches
+/// the title's images), so it runs before that one, with every thread
+/// still there.
+extern "C" fn at_crt_exit() {
+    let _ = std::panic::catch_unwind(|| match EXIT_FIRST.get() {
+        Some(f) => f(),
+        None => exit_summaries(),
+    });
+}
+
+/// Every thread's stack and every noted wait now, under `why` (for a bound
+/// that ends the run, `LARP_CARD_WAIT`): the stall report's lines, then the
+/// stacks even if a stall printed them once before.
+pub(crate) fn stall_stacks_now(why: &str) {
+    say(why);
+    let Some(dump) = STACKS.get() else {
+        tracing::warn!("stall: {why}; no stack printer registered");
+        return;
+    };
+    tracing::warn!("stall: {why}; every thread's stack follows");
+    dump();
+}
+
 /// Starts the thread that watches for stalls, once.
 pub(crate) fn start() {
     static ONCE: std::sync::Once = std::sync::Once::new();
+    static EXIT: std::sync::Once = std::sync::Once::new();
+    EXIT.call_once(|| {
+        unsafe extern "C" {
+            fn atexit(f: extern "C" fn()) -> i32;
+        }
+        // SAFETY: registers a function of ours with the C runtime.
+        unsafe { atexit(at_crt_exit) };
+    });
     if after_s() == 0 {
         return;
     }

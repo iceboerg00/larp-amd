@@ -925,6 +925,7 @@ fn feeder() {
                     && (queue_feeds()
                         || IN_WAIT.load(Ordering::Relaxed) != 0
                         || AT_PHASES.load(Ordering::Relaxed)
+                        || LOADING_UNTIL.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| Instant::now() < t)
                         || feeds_always())
                 {
                     // SAFETY: the heartbeat of this build of the title
@@ -1293,6 +1294,10 @@ const HOLD_EMPTY: Duration = Duration::from_secs(3);
 /// fed meanwhile, [`feeder`]).
 static AT_PHASES: AtomicBool = AtomicBool::new(false);
 
+/// Until when the watchdog is fed after the render phases are built
+/// ([`wait_until_all_made`]): the world's load, 120 s (DelusionFix 1.5.2).
+static LOADING_UNTIL: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+
 /// Returns when no pipeline is queued or being made: called on the
 /// title's thread where the title itself waits for all its pipeline jobs,
 /// at the end of the routine that builds its render phases
@@ -1319,6 +1324,7 @@ pub fn wait_until_all_made() {
         std::thread::sleep(Duration::from_millis(50));
     }
     AT_PHASES.store(false, Ordering::Relaxed);
+    *LOADING_UNTIL.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + Duration::from_secs(120));
     if drawn {
         tracing::info!(
             queued_at_its_start = waiting,

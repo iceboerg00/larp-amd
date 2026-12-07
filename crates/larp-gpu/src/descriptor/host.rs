@@ -471,7 +471,9 @@ impl HostHeap {
             // The title's slots end where the translator was told.
             let end = title_end(size);
             if count > end {
-                tracing::warn!(count, end, "host view heap: title slots past {end} read a null slot");
+                // Informational: the title's heap is larger than the slots it writes; a write past `end`
+                // is warned at the slot (larp-dilih 1.2).
+                tracing::info!(count, end, "host view heap: title slots past {end} read a null slot");
             }
             let fitted = count.min(end);
             match make(size) {
@@ -1707,6 +1709,9 @@ impl HostHeap {
             }
             return None;
         }
+        // `LARP_BUFFER_AHEAD` (cnf-extras): a draw's making, for its buffer
+        // fetches' account. Off: none.
+        let _drawing = if for_draw { crate::bufahead::drawing() } else { None };
         let stripe = &self.made_locks[(index as usize) & (MADE_STRIPES - 1)].0;
         #[cfg(not(feature = "diagnostics"))]
         let _made_guard = stripe.lock().unwrap_or_else(|e| e.into_inner());
@@ -2270,15 +2275,6 @@ pub(crate) fn buffer_range(view: &View) -> Option<(u64, u64)> {
 /// (address, bytes): the whole buffer the view is of, which is what
 /// [`make`] finds the host copy by. [`buffer_range`] is the part of it the
 /// view reads.
-/// The title range a buffer view's host copy is found by (`crate::bufahead`):
-/// the whole buffer, as [`make`] asks for it.
-fn ahead_range(view: &View) -> Option<(u64, u64)> {
-    match view {
-        &View::Constant(address, size) => Some((address, u64::from(size))),
-        _ => buffer_extent(view),
-    }
-}
-
 pub(crate) fn buffer_extent(view: &View) -> Option<(u64, u64)> {
     match view {
         View::Shader(r, Some(_)) | View::Unordered(r, _, Some(_)) => {
@@ -2667,11 +2663,13 @@ fn buffer_srv(
     desc: D3D12_SHADER_RESOURCE_VIEW_DESC,
     at: D3D12_CPU_DESCRIPTOR_HANDLE,
 ) -> Option<(Kept, u32)> {
-    let Some(shadow) = crate::shadow::found(address, len) else {
+    let ahead = crate::bufahead::fetch_begin();
+    let shadow = crate::shadow::found(address, len);
+    crate::bufahead::fetch_end(ahead, address, len, shadow.as_ref().map_or(0, |s| std::sync::Arc::as_ptr(&**s) as usize));
+    let Some(shadow) = shadow else {
         null_buffer(buffer_null::NO_COPY);
         return None;
     };
-    crate::bufahead::drawn(&shadow);
     let (on_grid, shift) = buffer_srv_on(&shadow, address, len, desc, at)?;
     Some((Some(on_grid.unwrap_or_else(|| shadow.buffer.clone())), shift))
 }
@@ -2832,15 +2830,19 @@ fn buffer_srv_on(
         let why = refusal(desc.Format, first, count, raw, unit, width);
         left_null(why, false, address, len, element, first);
         null_buffer(why);
-        once!(
-            format = desc.Format.0,
-            first,
-            count,
-            stride,
-            raw,
-            width,
-            "buffer view: the host would refuse it, left null"
-        );
+        // An empty view (the title's count 0) reads as a null one: not said, so the one warning
+        // is left for a real refusal (one empty UAV took it in every run; larp-dilih 1.2).
+        if count > 0 {
+            once!(
+                format = desc.Format.0,
+                first,
+                count,
+                stride,
+                raw,
+                width,
+                "buffer view: the host would refuse it, left null"
+            );
+        }
         return None;
     }
     // The console has no component mapping; one the host does not know is the default's.
@@ -2879,11 +2881,13 @@ fn buffer_uav(
     at: D3D12_CPU_DESCRIPTOR_HANDLE,
 ) -> Option<(Kept, u32)> {
     use buffer_null as w;
-    let Some(shadow) = crate::shadow::found(address, len) else {
+    let ahead = crate::bufahead::fetch_begin();
+    let shadow = crate::shadow::found(address, len);
+    crate::bufahead::fetch_end(ahead, address, len, shadow.as_ref().map_or(0, |s| std::sync::Arc::as_ptr(&**s) as usize));
+    let Some(shadow) = shadow else {
         null_buffer(w::NO_COPY);
         return None;
     };
-    crate::bufahead::drawn(&shadow);
     let flags = shadow.host_shape().1;
     if flags.0 & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS.0 == 0 {
         once!("unordered buffer view: shaders cannot write its host copy, left null");
@@ -2946,15 +2950,19 @@ fn buffer_uav(
         let why = refusal(desc.Format, first, count, raw, unit, width);
         left_null(why, true, address, len, element, first);
         null_buffer(why);
-        once!(
-            format = desc.Format.0,
-            first,
-            count,
-            stride,
-            raw,
-            width,
-            "unordered buffer view: the host would refuse it, left null"
-        );
+        // An empty view (the title's count 0) reads as a null one: not said, so the one warning
+        // is left for a real refusal (one empty UAV took it in every run; larp-dilih 1.2).
+        if count > 0 {
+            once!(
+                format = desc.Format.0,
+                first,
+                count,
+                stride,
+                raw,
+                width,
+                "unordered buffer view: the host would refuse it, left null"
+            );
+        }
         return None;
     }
     let host = host()?;
@@ -3233,13 +3241,38 @@ fn constant_bytes(size: u32) -> u32 {
 /// the title's view (`raw_window`; 0 for any other view), which the slot's
 /// entry in its heap's table of shifts must say ([`HostHeap::set_shift`]);
 /// or `None` if it cannot.
+/// `LARP_BUFFER_AHEAD`: the title buffer range [`make`] fetches the copy of
+/// for a buffer view (the same asks: a constant view's, a buffer object's
+/// bytes, a placed buffer view's extent).
+fn ahead_range(view: &View) -> Option<(u64, u64)> {
+    match view {
+        &View::Constant(address, size) => Some((address, u64::from(size))),
+        View::Shader(r, Some(_)) | View::Unordered(r, _, Some(_)) => {
+            let r = *r as crate::object::This;
+            if crate::resource::host_resource(r).is_some() {
+                return None;
+            }
+            crate::resource::buffer_bytes(r).map(|(data, len)| (data as u64, len))
+        }
+        View::Placed(_, resource, _) if resource[0] == 1 => buffer_extent(view),
+        _ => None,
+    }
+}
+
 pub(super) fn make(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE) -> Option<(Kept, u32)> {
     let host = host()?;
     let device = &host.device;
     match view {
         &View::Constant(address, size) => {
-            let shadow = crate::shadow::find(address, u64::from(size))?;
-            crate::bufahead::drawn(&shadow);
+            let ahead = crate::bufahead::fetch_begin();
+            let shadow = crate::shadow::find(address, u64::from(size));
+            crate::bufahead::fetch_end(
+                ahead,
+                address,
+                u64::from(size),
+                shadow.as_ref().map_or(0, |s| std::sync::Arc::as_ptr(s) as usize),
+            );
+            let shadow = shadow?;
             let gpu = shadow.gpu(address);
             if gpu % 256 != 0 {
                 once!(

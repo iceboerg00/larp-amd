@@ -199,10 +199,13 @@ static DLSS_MOST: AtomicU32 = AtomicU32::new(0);
 /// `offered`, what was found at the start for `generator`, or for DLSS what
 /// Streamline has said since.
 fn most_now(generator: Generator, offered: u32) -> u32 {
-    match (generator, DLSS_MOST.load(Relaxed)) {
+    let most = match (generator, DLSS_MOST.load(Relaxed)) {
         (Generator::Dlss, said) if said != 0 => said.min(MOST_GENERATED),
         _ => offered,
-    }
+    };
+    // Past what the card reports with the RTX 40 unlock on, DLSS only (`crate::mfg_unlock`, CNF's larp).
+    // (Through Streamline only: the unlock is made at its start.)
+    if generator == Generator::Dlss && crate::streamline::active() && crate::mfg_unlock::unlocked_now() { MOST_GENERATED } else { most }
 }
 
 /// The generator [`ask_generator`] named; unless it named one, DLSS where it
@@ -669,6 +672,18 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
 /// The title submits `lists`, in this order, on the thread that presents:
 /// on the card's queue now, or held by their queue and run by the next
 /// present at the latest (`crate::queue::release_held`).
+/// The title records `list` again from the start, or releases it: frame
+/// generation inputs it recorded and never submitted are dropped, so a
+/// later present does not take stale ones (DelusionFix 1.4.0).
+pub(crate) fn discard_recording(list: This) {
+    if !PENDING_ANY.load(Relaxed) {
+        return;
+    }
+    let mut pending = held(&PENDING);
+    pending.retain(|(k, _)| *k != list as usize);
+    PENDING_ANY.store(!pending.is_empty(), Relaxed);
+}
+
 pub(crate) fn submitted(lists: &[This]) {
     if !PENDING_ANY.load(Relaxed) {
         return;

@@ -13,10 +13,22 @@
 //! the first two minutes, stale entries of earlier shader builds included)
 //! and afterwards only the entries of the pipelines it makes. So each view
 //! is taken out of the working set once, at the first look that finds it,
-//! and never again: what the start-up read and nothing used since leaves,
-//! and every page the driver reads after that stays where it is. A thread of
-//! its own looks [`LOOKS`] times, [`every`] seconds apart (the driver maps
-//! one of its files only once loading is under way), then ends.
+//! and never again (unless the PC runs short, below): what the start-up read
+//! and nothing used since leaves, and every page the driver reads after that
+//! stays where it is. A thread of its own looks every [`every`] seconds (the
+//! driver maps one of its files only once loading is under way).
+//!
+//! The looks go on for the whole session, not the first [`LOOKS`] only: the
+//! driver maps another of its files when it first compiles a pipeline with
+//! no blob, which can be half an hour in (larp-dilih 1.2's N12-long: at 22
+//! minutes the working set grew 1.8 GB in ten seconds), and that view is
+//! taken out once as well. And while the PC has less than
+//! `LARP_DRIVER_CACHE_PRESSURE_MB` available (default [`DEFAULT_LOW_MB`], 0
+//! never), every view is taken out again at each look: those pages are the
+//! cheapest the system can have back (clean, a soft fault if read again),
+//! where left in the working set the system trims the layer's and the
+//! title's own pages beside them and reads them back from the page file.
+//! From larp-dilih 1.2 (RicerBoy).
 //! `VirtualUnlock` on memory that is not locked takes the pages out. They are
 //! clean pages of a file, never in the page file: they go to the standby
 //! list, still in memory and counted as available, and one read again is a
@@ -30,9 +42,26 @@
 use std::time::Duration;
 
 const DEFAULT_EVERY: u64 = 60;
-/// Looks for views not yet taken out, then the thread ends.
+/// Looks after which a view found new is said to be mapped late.
 const LOOKS: u32 = 5;
 const PIECE: usize = 64 << 20;
+/// Available memory under which views are taken out again, in MB.
+const DEFAULT_LOW_MB: u64 = 3072;
+
+/// `LARP_DRIVER_CACHE_PRESSURE_MB`: available MB under which every view is
+/// taken out again at each look, 0 for never.
+fn low_mb() -> u64 {
+    std::env::var("LARP_DRIVER_CACHE_PRESSURE_MB")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(DEFAULT_LOW_MB)
+}
+
+/// Whether the views are taken out again: the PC has under `low_mb`
+/// available (and `low_mb` is not 0).
+fn short_of_memory(available: u64, low_mb: u64) -> bool {
+    low_mb != 0 && available < low_mb << 20
+}
 
 /// Seconds between looks, 0 for none.
 fn every() -> u64 {
@@ -67,9 +96,19 @@ pub(crate) fn second() {
 
 fn run(every: u64) {
     let mut done = Vec::new();
-    for _ in 0..LOOKS {
+    let low_mb = low_mb();
+    let mut looks = 0u32;
+    loop {
         std::thread::sleep(Duration::from_secs(every));
-        let views = fresh(find(), &done);
+        looks = looks.saturating_add(1);
+        let found = find();
+        let views = fresh(found.clone(), &done);
+        let available = crate::host::available_physical_ram().unwrap_or(u64::MAX);
+        let (views, again) = if views.is_empty() && short_of_memory(available, low_mb) {
+            (found, true)
+        } else {
+            (views, false)
+        };
         if views.is_empty() {
             continue;
         }
@@ -78,15 +117,27 @@ fn run(every: u64) {
             take_out(base, len, Duration::from_millis(2));
         }
         let after = working_set();
-        done.extend(views.iter().map(|v| v.0));
         let mb = |b: u64| b >> 20;
-        tracing::info!(
-            "driver shader cache: {} views of {} MB taken out of the working set once; the working set {} -> {} MB",
-            views.len(),
-            mb(views.iter().map(|v| v.1 as u64).sum()),
-            mb(before),
-            mb(after),
-        );
+        if again {
+            tracing::info!(
+                "driver shader cache: the PC has {} MB available (under LARP_DRIVER_CACHE_PRESSURE_MB {low_mb}): {} views of {} MB taken out of the working set again; the working set {} -> {} MB",
+                mb(available),
+                views.len(),
+                mb(views.iter().map(|v| v.1 as u64).sum()),
+                mb(before),
+                mb(after),
+            );
+        } else {
+            done.extend(views.iter().map(|v| v.0));
+            tracing::info!(
+                "driver shader cache: {} views of {} MB taken out of the working set once{}; the working set {} -> {} MB",
+                views.len(),
+                mb(views.iter().map(|v| v.1 as u64).sum()),
+                if looks > LOOKS { " (mapped late)" } else { "" },
+                mb(before),
+                mb(after),
+            );
+        }
     }
 }
 
@@ -185,6 +236,13 @@ fn working_set() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn views_are_taken_out_again_only_when_short() {
+        assert!(short_of_memory(2 << 30, 3072));
+        assert!(!short_of_memory(4 << 30, 3072));
+        assert!(!short_of_memory(0, 0));
+    }
 
     #[test]
     fn a_view_is_taken_out_once() {

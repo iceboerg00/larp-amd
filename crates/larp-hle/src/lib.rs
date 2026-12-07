@@ -30,6 +30,7 @@ macro_rules! assert_layout {
 
 pub mod firstperson;
 mod host;
+pub mod hookguard;
 pub mod modules;
 /// The mouse's 1:1 look, and its cursor on the title's menus and map (Gimzzy larp 2.0.0's, from Darner).
 pub mod mouselook;
@@ -37,8 +38,10 @@ pub mod mouselook;
 pub mod vehicle;
 mod registry;
 pub mod rainrange;
+pub mod recguard;
 pub mod runtime;
 pub mod settings;
+pub mod stallfeed;
 
 pub use host::HostPolicy;
 pub use registry::{HleExport, HleModule, registry};

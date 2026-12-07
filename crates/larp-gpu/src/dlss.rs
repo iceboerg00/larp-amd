@@ -215,6 +215,12 @@ pub fn not_used(why: &str) {
     let _ = NOT_USED.set(why.to_owned());
 }
 
+/// Whether a PC upscaler (DLSS or FSR) is asked for and can answer instead
+/// of the title's own temporal upscaler (larp 1.1.11, gamingwithhomie).
+pub fn external_active() -> bool {
+    wanted() && NOT_USED.get().is_none() && upscaler_of(asked_for()) != OWN
+}
+
 /// What is asked for is taken while the title runs.
 pub fn live() -> bool {
     NOT_USED.get().is_none() && RESET_REQUEST.load(Relaxed) != 0 && RENDER_THREAD.load(Relaxed)
@@ -331,7 +337,7 @@ pub fn resetting() {
 /// DLSS or FSR answers in place of the title's own upscaler (for the
 /// detour of its pick): the layer answers the title's FidelityFX path.
 pub fn answers() -> bool {
-    upscaler_of(taken()) != OWN
+    wanted() && NOT_USED.get().is_none() && upscaler_of(taken()) != OWN
 }
 
 /// The render size on the path DLSS or FSR answers for an output of `width` x
@@ -893,6 +899,8 @@ struct Feature {
     /// ([`SPARE`]) serves a new context only with the same.
     ctx_flags: u32,
     preset: u32,
+    /// Whether the next dispatch may reproject from the feature's history (larp 1.1.11).
+    history: History,
 }
 
 /// Features of contexts the title destroyed, kept for the next context
@@ -929,6 +937,66 @@ fn current_preset(ngx: &Ngx, rr: bool) -> u32 {
     }
 }
 
+/// Only the dispatch following a successful evaluation can reproject from
+/// the feature's history: the title's motion vectors span one frame. One
+/// that never reached NGX (no host list or inputs) leaves the next to
+/// start the history again (larp 1.1.11, gamingwithhomie).
+#[derive(Default)]
+struct History {
+    /// The dispatch that follows the last good evaluation; 0, no history.
+    next_dispatch: AtomicU64,
+}
+
+impl History {
+    /// Under the NGX lock, with the evaluation.
+    fn needs_reset(&self, dispatch: u64, title_reset: bool) -> bool {
+        title_reset || self.next_dispatch.load(Relaxed) != dispatch
+    }
+
+    /// A history that `dispatch` does not follow: one or more dispatches
+    /// since the last evaluation never reached NGX.
+    fn skipped(&self, dispatch: u64) -> bool {
+        let next = self.next_dispatch.load(Relaxed);
+        next != 0 && next != dispatch
+    }
+
+    fn evaluated(&self, dispatch: u64, result: u32) {
+        self.next_dispatch.store(if succeeded(result) { dispatch.wrapping_add(1) } else { 0 }, Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::History;
+
+    const NGX_SUCCESS: u32 = 1;
+    const NGX_FAIL: u32 = 0xBAD0_0000;
+
+    #[test]
+    fn a_missed_dispatch_resets_history_once() {
+        let h = History::default();
+        assert!(h.needs_reset(1, false));
+        h.evaluated(1, NGX_SUCCESS);
+        assert!(!h.needs_reset(2, false));
+        assert!(h.needs_reset(3, false));
+        h.evaluated(3, NGX_SUCCESS);
+        assert!(!h.needs_reset(4, false));
+    }
+
+    #[test]
+    fn a_failed_evaluation_resets_the_next() {
+        let h = History::default();
+        h.evaluated(1, NGX_SUCCESS);
+        assert!(h.needs_reset(2, true));
+        h.evaluated(2, NGX_FAIL);
+        assert!(h.needs_reset(3, false));
+        h.evaluated(3, NGX_SUCCESS);
+        assert!(!h.needs_reset(4, false));
+        assert!(!h.skipped(4));
+        assert!(h.skipped(5));
+    }
+}
+
 impl Drop for Feature {
     fn drop(&mut self) {
         let Some(ngx) = NGX.get() else { return };
@@ -961,6 +1029,9 @@ struct Context {
     /// Made for DLSS Ray Reconstruction: Super Resolution stands in for
     /// frames without guides or camera.
     rr: bool,
+    /// Dispatches so far, those the title's list or inputs were missing for
+    /// included (larp 1.1.11).
+    dispatches: AtomicU64,
 }
 
 /// Since the start: features made and released, the detour's answers that
@@ -1100,6 +1171,7 @@ pub extern "system" fn create_context(context: *mut *mut c_void, desc: *const u8
         refused: Mutex::new(None),
         fsr,
         rr: upscaler == DLSS_RR,
+        dispatches: AtomicU64::new(0),
     };
     // The G-buffer is watched, and the guide decode pass made, only for ray
     // reconstruction.
@@ -1379,6 +1451,7 @@ fn make_feature(
         camera: Mutex::new([[[0.0; 4]; 4]; 2]),
         ctx_flags: ctx.flags,
         preset,
+        history: History::default(),
     })
 }
 
@@ -1444,6 +1517,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
     }
     // SAFETY: made by `create_context`, alive until the title destroys it.
     let ctx = unsafe { &*ctx.cast::<Context>() };
+    let dispatch = ctx.dispatches.fetch_add(1, Relaxed).wrapping_add(1);
     let title_list = read::<usize>(desc, 0x10) as This;
     // `FfxApiResource`: the resource first, 0x30 bytes each.
     let resource = |offset: usize| read::<usize>(desc, offset) as This;
@@ -1641,8 +1715,18 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             None => None,
         };
         let map = Map { params: feature.params as *mut Params, layout: ngx.layout };
-        let result = {
+        let (result, reset) = {
             let _held = lock();
+            if feature.history.skipped(dispatch) && !reset {
+                static SAID: AtomicU64 = AtomicU64::new(0);
+                if SAID.fetch_add(1, Relaxed) < 3 {
+                    tracing::info!(
+                        dispatch,
+                        "DLSS: history restarted, the dispatch before this one never reached it (said 3 times at most)"
+                    );
+                }
+            }
+            let reset = feature.history.needs_reset(dispatch, reset);
             if let (Some(outputs), Some((_, camera))) = (&guides, &rr_inputs) {
                 map.set_resource(c"DLSS.Input.DiffuseAlbedo", outputs.albedo.as_raw());
                 map.set_resource(c"DLSS.Input.SpecularAlbedo", outputs.specular.as_raw());
@@ -1672,7 +1756,9 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             map.set_f32(c"DLSS.Exposure.Scale", 1.0);
             map.set_f32(c"FrameTimeDeltaInMsec", frame_ms);
             // SAFETY: an open host list, a live feature and its map.
-            unsafe { (ngx.evaluate)(raw, feature.handle as *const c_void, map.params, std::ptr::null()) }
+            let result = unsafe { (ngx.evaluate)(raw, feature.handle as *const c_void, map.params, std::ptr::null()) };
+            feature.history.evaluated(dispatch, result);
+            (result, reset)
         };
         // NGX left the list in a state of its own.
         state.after_foreign(list);

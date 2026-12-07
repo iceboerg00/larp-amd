@@ -327,6 +327,30 @@ impl Feed {
     /// made, and nothing was taken or queued.
     fn queue(&mut self, start: usize, from: usize, to: usize, made: &mut Option<Made>) -> Result<(), Want> {
         let len = (to - from) as u64;
+        let at = (from - start) as u64;
+        // Fast path: coalesce contiguous adjacent uploads on the same staging
+        // arena into a single queued copy without extra COM refcount traffic
+        // (DelusionFix 1.4.0).
+        if let Some(last) = self.queued.last_mut()
+            && last.at + last.len == at
+            && let Some(arena) = last.arena
+            && let Some(data) = self.staging.try_extend(arena, last.offset + last.len, len)
+        {
+            #[cfg(feature = "diagnostics")]
+            if let Some(model) = &mut self.model {
+                let beside = &mut model[from - start..to - start];
+                take(from, beside.as_mut_ptr(), to - from);
+                // SAFETY: `data` is mapped upload memory of `to - from` bytes, apart from `model`.
+                unsafe { std::ptr::copy_nonoverlapping(beside.as_ptr(), data, to - from) };
+                last.len += len;
+                QUEUED.store(true, Ordering::Release);
+                return Ok(());
+            }
+            take(from, data, to - from);
+            last.len += len;
+            QUEUED.store(true, Ordering::Release);
+            return Ok(());
+        }
         let Piece { buffer, offset, data, arena } = self.staging.cut_from(len, made)?;
         // With the check: taken into the model, and from there into the
         // upload memory (write-combined: not read back).
@@ -337,14 +361,25 @@ impl Feed {
             // SAFETY: `data` is mapped upload memory of `to - from` bytes,
             // apart from the model.
             unsafe { std::ptr::copy_nonoverlapping(beside.as_ptr(), data, to - from) };
-            self.queued.push(Queued { buffer, offset, arena, at: (from - start) as u64, len });
+            self.queued.push(Queued { buffer, offset, arena, at, len });
             QUEUED.store(true, Ordering::Release);
             return Ok(());
         }
         take(from, data, to - from);
-        self.queued.push(Queued { buffer, offset, arena, at: (from - start) as u64, len });
+        self.queued.push(Queued { buffer, offset, arena, at, len });
         QUEUED.store(true, Ordering::Release);
         Ok(())
+    }
+}
+
+/// Releases spare heap-feed upload arenas idle for 5 s (DelusionFix 1.4.0).
+pub(crate) fn trim_uploads(finished: u64, now: u64) {
+    let released = match FEED.try_lock() {
+        Ok(mut feed) => feed.staging.trim(finished, now),
+        Err(_) => return,
+    };
+    if !released.is_empty() {
+        tracing::debug!(arenas = released.len(), "fed graphics heap: released idle upload arenas");
     }
 }
 
@@ -511,7 +546,13 @@ pub fn written(address: usize, len: usize, event: Event) {
         // The range that wants upload memory, and where it begins.
         let mut wanted: Option<(Want, usize)> = None;
         if from < to {
-            let pieces = outside(from, to, &feed.cards_own);
+            // Fast path: no `outside(...)` allocation when `[from, to)` meets
+            // none of the card's own ranges (DelusionFix 1.4.0).
+            let overlaps_own = {
+                let i = feed.cards_own.partition_point(|&(_, b)| b <= from);
+                feed.cards_own.get(i).is_some_and(|&(a, _)| a < to)
+            };
+            let pieces = if overlaps_own { outside(from, to, &feed.cards_own) } else { vec![(from, to)] };
             let mut kept = 0;
             for (a, b) in pieces {
                 match feed.queue(start, a, b, &mut made) {

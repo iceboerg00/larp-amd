@@ -957,7 +957,7 @@ fn emit_forms(
             match again {
                 Ok(_) => again,
                 // (a descriptor joined after a per-lane skip: each lane's own, non-uniform,
-                // rather than no translation)
+                // rather than no translation; larp 1.2.0)
                 Err(_) => lower::with_split_joins(|| emit_program(c, native, p, st, io, res)),
             }
         }

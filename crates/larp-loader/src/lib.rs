@@ -26,6 +26,8 @@ mod crash;
 mod detour;
 mod hooks;
 pub mod prepare;
+pub mod ps5_rumble;
+pub mod vehicle_notch;
 mod after;
 pub mod callhook;
 mod relocate;
@@ -40,9 +42,9 @@ mod tls_watch;
 mod windows;
 
 pub use crash::{
-    locate, log_crash, log_crashes_to, note_title_output, report_crashes, report_unhandled,
+    crash_lines_from, locate, log_crash, log_crashes_to, note_title_output, report_crashes, report_unhandled,
 };
-pub use after::call_after;
+pub use after::{after_routine_panics, after_unpaired, call_after};
 pub use detour::{DetourError, call_site, call_stub, detour, near_data, patch, replace};
 pub use prepare::{PrepareError, PreparedImage, prepare};
 pub use relocate::{MoveError, Moved, function_ends, move_data};

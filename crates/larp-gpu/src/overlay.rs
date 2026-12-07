@@ -189,17 +189,30 @@ struct Look {
     row: u32,
     /// A line around the panel.
     border: bool,
+    theme: Theme,
 }
 
 impl Look {
     /// The settings menu's, at a whole scale.
     fn menu(scale: u32) -> Look {
-        Look { scale: scale as f32, margin: MARGIN, row: ROW_H, border: true }
+        Look {
+            scale: scale as f32,
+            margin: MARGIN,
+            row: ROW_H,
+            border: true,
+            theme: Theme::Launcher,
+        }
     }
 
     /// The corner panel's: closer set, with no line around it.
     fn corner(scale: f32) -> Look {
-        Look { scale, margin: 12, row: 22, border: false }
+        Look {
+            scale,
+            margin: 12,
+            row: 22,
+            border: false,
+            theme: Theme::Default,
+        }
     }
 
     /// A length before scaling, in the picture's pixels.
@@ -208,22 +221,80 @@ impl Look {
     }
 }
 
-const BACKGROUND: [u8; 3] = [16, 18, 24];
-const BORDER: [u8; 3] = [58, 74, 102];
-const TITLE_BAND: [u8; 3] = [26, 32, 46];
-const SELECTED_BAND: [u8; 3] = [36, 54, 86];
-const RULE: [u8; 3] = [46, 54, 70];
-const MARK: [u8; 3] = [238, 241, 246];
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Theme {
+    Default,
+    Launcher,
+}
 
-fn tone(tone: Tone) -> [u8; 3] {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Palette {
+    background: [u8; 3],
+    border: [u8; 3],
+    title: [u8; 3],
+    selected: [u8; 3],
+    rule: [u8; 3],
+    mark: [u8; 3],
+    accent: [u8; 3],
+    heading: [u8; 3],
+    text: [u8; 3],
+    dim: [u8; 3],
+    value: [u8; 3],
+    fixed: [u8; 3],
+    now: [u8; 3],
+    later: [u8; 3],
+}
+
+const DEFAULT_PALETTE: Palette = Palette {
+    background: [16, 18, 24],
+    border: [58, 74, 102],
+    title: [26, 32, 46],
+    selected: [36, 54, 86],
+    rule: [46, 54, 70],
+    mark: [238, 241, 246],
+    accent: [58, 74, 102],
+    heading: [238, 241, 246],
+    text: [214, 220, 230],
+    dim: [128, 138, 152],
+    value: [146, 210, 255],
+    fixed: [228, 182, 100],
+    now: [132, 204, 148],
+    later: [212, 170, 112],
+};
+
+const LAUNCHER_PALETTE: Palette = Palette {
+    background: [19, 11, 34],
+    border: [82, 52, 128],
+    title: [31, 19, 54],
+    selected: [66, 40, 108],
+    rule: [82, 52, 128],
+    mark: [250, 242, 255],
+    accent: [255, 46, 151],
+    heading: [250, 242, 255],
+    text: [250, 242, 255],
+    dim: [202, 182, 230],
+    value: [255, 46, 151],
+    fixed: [255, 140, 60],
+    now: [0, 226, 208],
+    later: [255, 140, 60],
+};
+
+fn palette(theme: Theme) -> &'static Palette {
+    match theme {
+        Theme::Default => &DEFAULT_PALETTE,
+        Theme::Launcher => &LAUNCHER_PALETTE,
+    }
+}
+
+fn tone(tone: Tone, palette: &Palette) -> [u8; 3] {
     match tone {
-        Tone::Heading => [238, 241, 246],
-        Tone::Text => [214, 220, 230],
-        Tone::Dim => [128, 138, 152],
-        Tone::Value => [146, 210, 255],
-        Tone::Fixed => [228, 182, 100],
-        Tone::Now => [132, 204, 148],
-        Tone::Later => [212, 170, 112],
+        Tone::Heading => palette.heading,
+        Tone::Text => palette.text,
+        Tone::Dim => palette.dim,
+        Tone::Value => palette.value,
+        Tone::Fixed => palette.fixed,
+        Tone::Now => palette.now,
+        Tone::Later => palette.later,
         Tone::Rgb(colour) => colour,
     }
 }
@@ -276,10 +347,11 @@ pub(crate) struct Picture {
 /// every pixel is covered wholly or not at all.
 fn raster(panel: &Panel, look: Look) -> Picture {
     let (w, h) = size(panel, &look);
+    let palette = palette(look.theme);
     let px = |v: u32| look.px(v);
     let (width, height) = (px(w).max(1), px(h).max(1));
     let one = px(1).max(1);
-    let mut pixels = vec![BACKGROUND; (width * height) as usize];
+    let mut pixels = vec![palette.background; (width * height) as usize];
     let mut fill = |x0: u32, y0: u32, x1: u32, y1: u32, colour: [u8; 3]| {
         let (x0, x1) = (x0.min(width), x1.min(width));
         for y in y0..y1.min(height) {
@@ -290,10 +362,13 @@ fn raster(panel: &Panel, look: Look) -> Picture {
         }
     };
     if look.border {
-        fill(0, 0, width, one, BORDER);
-        fill(0, height - one, width, height, BORDER);
-        fill(0, 0, one, height, BORDER);
-        fill(width - one, 0, width, height, BORDER);
+        fill(0, 0, width, one, palette.border);
+        fill(0, height - one, width, height, palette.border);
+        fill(0, 0, one, height, palette.border);
+        fill(width - one, 0, width, height, palette.border);
+        if look.theme == Theme::Launcher {
+            fill(one, 0, width - one, one, palette.accent);
+        }
     }
     let mut y = top(panel, &look);
     // Text, drawn once the bands are down: column, top before scaling, the
@@ -303,23 +378,41 @@ fn raster(panel: &Panel, look: Look) -> Picture {
         let rh = row_height(&row.band, &look);
         let (y0, y1) = (px(y), px(y + rh));
         match &row.band {
-            Band::Title => fill(one, y0, width - one, y1, TITLE_BAND),
-            Band::Selected => fill(px(look.margin / 2), y0, width - px(look.margin / 2), y1, SELECTED_BAND),
+            Band::Title => fill(one, y0, width - one, y1, palette.title),
+            Band::Selected => {
+                let left = px(look.margin / 2);
+                fill(left, y0, width - left, y1, palette.selected);
+                if look.theme == Theme::Launcher {
+                    fill(left, y0, left + one, y1, palette.accent);
+                }
+            }
             Band::Rule => {
                 let line = px(y + rh / 2);
-                fill(px(look.margin), line, width - px(look.margin), line + one, RULE);
+                fill(
+                    px(look.margin),
+                    line,
+                    width - px(look.margin),
+                    line + one,
+                    palette.rule,
+                );
             }
             Band::Bars(bars) => {
                 // A baseline, and the bars standing on it in slots of three
                 // (two of bar, one of gap) before scaling.
                 let (left, right) = (look.margin, w - look.margin);
                 let base = y + rh - 1;
-                fill(px(left), px(base), px(right), y1, RULE);
+                fill(px(left), px(base), px(right), y1, palette.rule);
                 let shown = bars.len().min(((right - left) / 3) as usize);
                 let mut x = right - shown as u32 * 3;
                 for &(tall, tone_of) in &bars[bars.len() - shown..] {
                     let bar = (u32::from(tall) * (rh - 2) / 255).max(u32::from(tall > 0));
-                    fill(px(x), px(base - bar), px(x + 2), px(base), tone(tone_of));
+                    fill(
+                        px(x),
+                        px(base - bar),
+                        px(x + 2),
+                        px(base),
+                        tone(tone_of, palette),
+                    );
                     x += 3;
                 }
                 y += rh;
@@ -329,8 +422,9 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                 let (left, right) = (px(look.margin), px(w - look.margin));
                 let (top, bottom) = (px(y + 1), px(y + 1 + u32::from(*thick)));
                 let bottom = bottom.max(top + 1);
-                fill(left, top, right, bottom, RULE);
-                let along = |at: u64| left + (at * u64::from(right - left) / u64::from(u16::MAX)) as u32;
+                fill(left, top, right, bottom, palette.rule);
+                let along =
+                    |at: u64| left + (at * u64::from(right - left) / u64::from(u16::MAX)) as u32;
                 let mut at = 0u64;
                 for &(len, colour) in parts {
                     let next = (at + u64::from(len)).min(u64::from(u16::MAX));
@@ -339,7 +433,7 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                 }
                 if let Some(mark) = mark {
                     let x = along(u64::from(*mark)).min(right - one);
-                    fill(x, y0, x + one, y1, MARK);
+                    fill(x, y0, x + one, y1, palette.mark);
                 }
                 y += rh;
                 continue;
@@ -357,7 +451,13 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                 (true, _) => (1, first + 14),
                 (false, _) => (1, first),
             };
-            texts.push((u32::from(span.column), at, big, span.text.as_str(), tone(span.tone)));
+            texts.push((
+                u32::from(span.column),
+                at,
+                big,
+                span.text.as_str(),
+                tone(span.tone, palette),
+            ));
         }
         y += rh;
     }

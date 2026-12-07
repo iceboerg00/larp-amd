@@ -91,6 +91,15 @@ mod halves;
 pub mod hdr;
 pub(crate) mod hudless;
 mod host;
+// `LARP_HOST_STALL=report`: host create and release calls timed (cnf-extras).
+#[allow(dead_code)] // report hooks on paths this tree has not wired
+mod hoststall;
+// `LARP_COPY_SLABS=report|verify|1`, `LARP_ONE_MAKER=report|1`: small host
+// copies from standing heaps; one maker per new copy (cnf-extras).
+mod copyslab;
+/// `LARP_VIEW_HOLD=report`: the view lock's holds (cnf-extras; off when unset).
+#[allow(dead_code)] // report hooks on paths this tree has not wired
+mod viewhold;
 mod indirect;
 pub mod list;
 #[cfg(feature = "diagnostics")]
@@ -103,6 +112,8 @@ pub mod query;
 pub mod queue;
 mod queues;
 pub mod reflex;
+/// DLSS multi frame generation on RTX 40 cards (`LARP_DLSSG_UNLOCK`, CNF's larp).
+mod mfg_unlock;
 pub mod regions;
 pub mod resource;
 pub mod root;
@@ -145,6 +156,7 @@ mod writers;
 pub use host::{alt_enter, ask_borderless, borderless_status, cursor_free, on_every_report, on_failure, on_frame_thread, on_report, on_window_input, variable_refresh, window_input};
 pub use hostmem::title_wc_heap;
 pub use titleviews::title_memory_view;
+pub use stall::{exit_summaries, exit_summary_from, our_wait_open};
 /// For the runtime's changes of mapping (`larp-hle` xmem): `f`, a call
 /// that maps (`unmap` false) or takes away (true) a view of title memory,
 /// timed with our own memory-map calls in diagnostics builds.
