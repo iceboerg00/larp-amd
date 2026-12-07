@@ -1689,6 +1689,8 @@ extern "system" fn init_loaded(texture: u64, map: u64) -> u64 {
                 desc: std::array::from_fn(|i| desc.get32(4 * i)),
                 memory: memory as usize,
                 size: u64::from(size),
+                // (DelusionFix's row reader hook, which reads these bytes, is not ported: none kept.)
+                row_prefix_len: 0,
             }))
         };
         // placement {0, 0, memory, count * stride}, dword +32 and byte +36 0.
