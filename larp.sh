@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-root="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+script_self="$(readlink -f "${BASH_SOURCE[0]}")"
+cli_args=("$@")
+root="$(cd "$(dirname "$script_self")" && pwd)"
 if [ -f "$root/.larp-root" ]; then
   linux_dir="${LARP_LINUX_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/larp-amd}"
 else
@@ -271,6 +273,20 @@ has_vulkan_icd() {
   [ -n "$(find_vulkan_icds)" ]
 }
 
+ensure_wine_executable() {
+  "$WINE_BIN" --version >/dev/null 2>&1 && return 0
+  if [ -z "${LARP_IN_STEAM_RUN:-}" ] && command -v steam-run >/dev/null 2>&1; then
+    echo "NixOS/FHS runtime needed for Proton; re-launching inside steam-run..."
+    exec env LARP_IN_STEAM_RUN=1 steam-run "$script_self" "${cli_args[@]}"
+  fi
+  local err
+  err="$("$WINE_BIN" --version 2>&1 || true)"
+  if [ -f /etc/NIXOS ] || [[ "$err" == *"stub-ld"* ]] || [[ "$err" == *"NixOS cannot run"* ]]; then
+    die "Cannot run $WINE_BIN on NixOS (generic FHS binary). Install 'steam-run' (or enable 'programs.steam.enable = true' / 'programs.nix-ld.enable = true' in configuration.nix), or select system wine."
+  fi
+  die "Failed to execute $WINE_BIN: ${err:-unknown error}"
+}
+
 check_deps() {
   local mode="$1"
   [ -f "$exe" ] || die "Missing larp.exe (checked bin/larp.exe and target/x86_64-pc-windows-msvc/release/larp.exe)"
@@ -382,6 +398,13 @@ run_doctor() {
   (
     resolve_runtime
     echo "Selected:  $PROTON ($WINE_BIN)"
+    if "$WINE_BIN" --version >/dev/null 2>&1; then
+      echo "Wine exec: OK"
+    elif command -v steam-run >/dev/null 2>&1; then
+      echo "Wine exec: needs FHS (will auto-wrap with $(command -v steam-run))"
+    else
+      echo "Wine exec: FAILED (on NixOS, enable 'steam-run' or 'programs.nix-ld.enable = true')"
+    fi
     echo ""
     echo "--- Vulkan ---"
     if [ -n "${VK_DRIVER_FILES:-}" ]; then
@@ -651,6 +674,7 @@ run_larp() {
   fi
 
   resolve_runtime
+  ensure_wine_executable
   check_deps "$mode"
   ensure_prefix_ready
 
