@@ -25,6 +25,9 @@ Sources of every port: `CREDITS.md`.
 - `tools/package.ps1`, `tools/make-runtime-zip.ps1`, `package/runtime.sha256` and the GitHub Actions build.
 
 ### Fixed
+- Ray-traced local shadows above Low drawn as hard 8 x 8 blocks (indoor and night lights): the title's shadow atlas
+  was written packed (history count + sqrt visibility) and read by the light draws as plain brightness. Fix by
+  affluentlizard (`CREDITS.md`); moving shadows may leave a slight trail.
 - NVIDIA black materials (classification programs at 32 lanes, stall guard; larp-dilih).
 - NVIDIA blocky shadow tiles (tiled shadow programs translated whole; gamingwithhomie/larp PR #432 by Bruno
   Magalhães via larp-dilih 1.2.2); ray-traced sun shadows at Medium at least, soft shadows Low by default.

@@ -21,6 +21,7 @@ otherwise below; each port keeps its source in the commit message or in a commen
 | **Bruno Magalhães** (brunofgmag), gamingwithhomie/larp PR #432 (4f98d8ec0, from 077f9da), via larp-dilih 1.2.2 | The tiled cascade shadow programs translated whole on 32-lane hosts (`STRIPPED_GONE`, `LOOPS_OPEN`, the far-jump early-out, `unspill`): blocky shadow tiles on NVIDIA. |
 | **Mathi5**, gamingwithhomie/larp 0271a2a76 (#1146), via larp-dilih 1.2.2 | The HDR10 scene plane as the present's base. |
 | **ZerefDragnee1l**, gamingwithhomie/larp 2e9e9fd87 and PR #452 (3df749625), via larp-dilih 1.2.2 | Premultiplied HUD over PQ, PQ-aware frame generation; the NVIDIA driver version check of the shadow replacement shader. |
+| **affluentlizard** (larp community, 2026-12-07) | The ray-traced local shadow fix above Low: the shadow atlas the light draws read kept as plain visibility (filter b1eb5db361c10621 / c07823591d4c66c0, the trace passes' history reads and +608 writes), frozen tiles through the history path, the tile word taken from its writing lane (002e, dbdb, 559d) or behind group barriers (0e64, 96cc), and `Rule::WaveWide` for the deferred lighting pass f0c91b4d2578f5bf and the trace pass eb9a057a81d18c42. |
 | **ShyVortex/dlss-unlocked**, **NVIDIA RTX Remix** | Reference for DLSS 5 (3D-Guided Neural Rendering) parameters; no code. |
 
 ## Written for larp-frontier
