@@ -333,7 +333,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         Target::OutputSize { .. } => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         // The levels down, 0 to 2 (0 or 1 for a switch), or one of the
         // option's own values.
-        Target::TextureDetail | Target::FirstPerson | Target::DarnerMouse => match text.trim() {
+        Target::TextureDetail | Target::FirstPerson | Target::DarnerMouse | Target::MfgUnlock => match text.trim() {
             "0" => Some(0.0),
             "1" => Some(1.0),
             "2" if s.target == Target::TextureDetail => Some(2.0),

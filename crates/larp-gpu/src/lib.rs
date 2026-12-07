@@ -116,7 +116,7 @@ pub mod queue;
 mod queues;
 pub mod reflex;
 /// DLSS multi frame generation on RTX 40 cards (`LARP_DLSSG_UNLOCK`, CNF's larp).
-mod mfg_unlock;
+pub mod mfg_unlock;
 pub mod regions;
 pub mod resource;
 pub mod root;
