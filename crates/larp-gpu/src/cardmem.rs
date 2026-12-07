@@ -89,33 +89,34 @@ pub(crate) fn class(pool: Pool) -> Class {
     }
 }
 
-/// `LARP_CARD_BUDGET_PERCENT=<50..90>`: the budget held to that share of
-/// the card's own memory (the launcher's video memory limit), in bytes; 0
-/// for none. Read once.
+/// The share of the card's own memory the budget is held to (the menu's
+/// and launcher's video memory limit, `LARP_CARD_BUDGET_PERCENT`): 0 none,
+/// else 50 to 90. Taken at the next look.
+static PERCENT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Asks for the budget held to `percent` of the card's own memory (0: none).
+pub fn ask_percent(percent: u32) {
+    let p = if percent == 0 { 0 } else { percent.clamp(50, 90) };
+    if PERCENT.swap(p, Relaxed) != p {
+        tracing::info!(percent = p, "card memory: video memory limit (0: none); the lower of it and the system's budget holds");
+    }
+}
+
+/// [`PERCENT`] of the card's own memory, in bytes; 0 for none.
 fn percent_cap() -> u64 {
-    static CAP: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    // (Asked again until the host device is there.)
-    if CAP.get().is_none() && crate::host::host().is_none() {
+    let percent = u64::from(PERCENT.load(Relaxed));
+    if percent == 0 {
         return 0;
     }
-    *CAP.get_or_init(|| {
-        let Some(percent) = std::env::var("LARP_CARD_BUDGET_PERCENT")
-            .ok()
-            .and_then(|v| v.trim().trim_end_matches('%').parse::<u64>().ok())
-            .map(|p| p.clamp(50, 90))
-        else {
-            return 0;
-        };
-        let Some(total) = crate::host::host().and_then(|h| h.dedicated_video_memory()) else { return 0 };
-        let cap = total / 100 * percent;
-        tracing::info!(
-            percent,
-            card_mb = total >> 20,
-            budget_mb = cap >> 20,
-            "card memory: budget held to this share of the card's memory (LARP_CARD_BUDGET_PERCENT); the lower of it and the system's holds"
-        );
-        cap
-    })
+    static TOTAL: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let total = match TOTAL.get() {
+        Some(t) => *t,
+        None => {
+            let Some(t) = crate::host::host().and_then(|h| h.dedicated_video_memory()) else { return 0 };
+            *TOTAL.get_or_init(|| t)
+        }
+    };
+    total / 100 * percent
 }
 
 /// The budget the launch asked for, in bytes; 0: the system's.

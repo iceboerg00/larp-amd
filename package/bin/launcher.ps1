@@ -16,6 +16,7 @@ Add-Type -Namespace LarpLauncher -Name Native -MemberDefinition @'
 if (-not $KeepConsole) { [void][LarpLauncher.Native]::ShowWindow([LarpLauncher.Native]::GetConsoleWindow(), 0) }
 [System.Windows.Forms.Application]::EnableVisualStyles()
 . (Join-Path $PSScriptRoot 'setup.ps1')
+. (Join-Path $PSScriptRoot 'gamesettings.ps1')
 
 $ini = Join-Path $Root 'options.ini'
 $state = Join-Path $Root 'launcher.ini'
@@ -73,6 +74,9 @@ $monitor = if ($main) { "$($main.CurrentHorizontalResolution)x$($main.CurrentVer
 $refresh = if ($main) { [int]$main.CurrentRefreshRate } else { 0 }
 $autoCap = if ($refresh -gt 0) { [Math]::Round($refresh - $refresh * ($refresh / 3600.0), 1) } else { 0 }
 
+# Options the game's settings (F10) now own, moved there from options.ini once.
+$gameIni = Get-GameSettingsPath $Root
+try { Move-OptionsToGame $ini $gameIni | Out-Null } catch { }
 $opt = Read-Options
 function Get-Opt([string]$k, [string]$fallback) { if ($opt.ContainsKey($k)) { $opt[$k] } else { $fallback } }
 $console = 'x'
@@ -162,6 +166,47 @@ function Add-Choice([string]$key, [string]$label, [object[]]$items, [string]$fal
     $c
 }
 function Get-Choice([string]$key) { $c = $choices[$key]; $c.Tag[$c.SelectedIndex][1] }
+
+# --- the game's own settings (data\7952987A\settings.ini): the same values F10 shows and changes ---
+$gameRows = Read-GameSettings $gameIni
+$gameChoices = [ordered]@{}   # settings.ini key -> its ComboBox (items in .Tag, first value in .AccessibleName)
+$tips = New-Object System.Windows.Forms.ToolTip
+$tips.AutoPopDelay = 30000
+function Get-GameRow([string]$key) { foreach ($r in $gameRows) { if ($r.Key -eq $key) { return $r } }; $null }
+# A choice for settings.ini's `key`: items @(label, value); $compact: one row with the about text as a tooltip.
+function Add-GameChoice([string]$key, [string]$label, [object[]]$items, [string]$hint, [bool]$compact = $false) {
+    $row = Get-GameRow $key
+    $value = if ($row) { $row.Value } else { 'default' }
+    $list = [System.Collections.Generic.List[object]]::new()
+    foreach ($i in $items) { $list.Add($i) }
+    $at = -1
+    for ($i = 0; $i -lt $list.Count; $i++) { if ($list[$i][1] -eq $value) { $at = $i; break } }
+    if ($at -lt 0 -and $value) { $list.Add(@("Custom: $value", $value)); $at = $list.Count - 1 }
+    $l = Add-Label $label ($script:y + 3) ($script:col + 10) 180
+    $c = New-Object System.Windows.Forms.ComboBox
+    $c.DropDownStyle = 'DropDownList'
+    $c.Location = New-Object System.Drawing.Point(($script:col + 195), $script:y)
+    $c.Size = New-Object System.Drawing.Size(340, 24)
+    foreach ($i in $list) { [void]$c.Items.Add($i[0]) }
+    $c.SelectedIndex = [Math]::Max(0, $at)
+    $c.Tag = $list
+    $c.AccessibleName = $list[[Math]::Max(0, $at)][1]
+    $script:page.Controls.Add($c)
+    if ($compact) {
+        if ($hint) { $tips.SetToolTip($c, $hint); $tips.SetToolTip($l, $hint) }
+        $script:y += 30
+    } elseif ($hint) {
+        Add-Label $hint ($script:y + 27) ($script:col + 10) 525 $true 46 | Out-Null
+        $script:y += 76
+    } else { $script:y += 32 }
+    $gameChoices[$key] = $c
+    $c
+}
+function Get-GameChoice([string]$key) { $c = $gameChoices[$key]; $c.Tag[$c.SelectedIndex][1] }
+function Set-GameChoice([string]$key, [string]$value) {
+    $c = $gameChoices[$key]
+    for ($i = 0; $i -lt $c.Tag.Count; $i++) { if ($c.Tag[$i][1] -eq $value) { $c.SelectedIndex = $i; return } }
+}
 $onOff = @(@('On', 'on'), @('Off', 'off'))
 function Start-Column([int]$left) { $script:col = $left; $script:y = 12 }
 
@@ -305,7 +350,6 @@ Start-Column 0
 Add-Heading 'Start'
 $consoles = @(@('Xbox Series X (best picture, 12 GB+ video memory)', 'x'), @('Xbox Series S (for cards with 8 GB)', 's'))
 $cConsole = Add-Choice '_console' 'Console' $consoles $console 'Which Xbox the game thinks it runs on. Series X: full detail and textures (12 GB+ of video memory). Series S: lower detail for 8 GB cards. Ultrawide and 16:10 sizes need the Series X.'
-Add-Choice 'frame_rate' 'Game frame rate' @(@('30 (the game''s own)', '30'), @('40', '40'), @('60', '60')) '60' 'The rate the game itself runs at (its console cap is 30). 60 needs a fast CPU; 40 suits a 120 Hz screen. Frame generation (F10) multiplies what is shown on top of this.' | Out-Null
 $caps = @(@($(if ($autoCap) { "Auto: $autoCap fps (your $refresh Hz monitor, keeps VRR)" } else { 'Auto (from the primary monitor''s refresh)' }), 'auto'), @('Off', 'off'))
 foreach ($n in 60, 72, 90, 116, 120, 138, 141, 144, 157, 165, 224, 240) { $caps += , @("$n fps", "$n") }
 Add-Choice 'frame_cap' 'Frame cap (shown frames)' $caps 'auto' 'The most frames shown a second, generated ones included. Auto keeps it just under the monitor''s refresh (Refresh - Refresh x Refresh / 3600) so G-Sync/FreeSync stays on and no frame tears. Reflex''s own limiter does it while Reflex is on.' | Out-Null
@@ -316,36 +360,116 @@ Start-Column 570
 Add-Heading 'Frame generation and latency'
 Add-Choice 'xess_fg' 'Intel XeSS frame generation' @(@('Off (use F10''s DLSS or FSR)', 'off'), @('XeSS 2x', '2'), @('XeSS 3x', '3'), @('XeSS 4x', '4')) 'off' 'Intel''s frame generation; runs on any card and is the best choice on Intel Arc. It takes the place of the frame generation chosen in F10. The first start downloads Intel''s files (77 MB).' | Out-Null
 Add-Choice 'streamline' 'NVIDIA Streamline' @(@('Off: DLSS frame generation through NGX (default)', 'off'), @('On: through Streamline', 'on')) 'off' 'How DLSS frame generation runs. Off (default): through NGX, 2x to 4x on RTX 50, the tested path. On: through NVIDIA''s Streamline (download it on the Setup tab); it turns Reflex on while it runs, as it needs it. Try it if NGX frame generation paces badly. Needs an NVIDIA card (ignored on others).' | Out-Null
-Add-Choice 'antilag2' 'AMD Anti-Lag 2' @(@('Choose in the game (F10)', 'menu'), @('On', 'on'), @('Off', 'off')) 'menu' 'AMD''s Reflex: lowers input lag by starting each frame later. Pauses itself while frame generation runs. Menu: the F10 entry decides. Needs an AMD card and driver (ignored on others).' | Out-Null
 Add-Choice 'fg_proxy' 'FSR frame generation pacing' @(@('AMD swap chain (no ghosting)', 'on'), @('larp (more frames, some ghosting)', 'off')) 'on' 'How FSR frame generation''s frames are paced: through AMD''s own swap chain (smooth, no ghosting) or by larp (a few frames more, some ghosting at low frame rates). Any card.' | Out-Null
 Add-Choice 'fsr_fg_version' 'FSR frame generation version' @(@('Auto (newest)', 'default'), @('3.1', '3.1'), @('4.0', '4.0')) 'default' 'Which FSR frame generation runs. Auto takes the newest the card offers. An RX 9000 whose picture goes black with frame generation on: try 3.1.' | Out-Null
 $script:y += 8
-Add-Label 'In the game: F10 opens larp''s menu (upscaler, DLSS/DLAA/Ray Reconstruction quality, frame generation, Reflex). F9 shows frame rate and memory. F7 first person.' $script:y 580 540 $true 48 | Out-Null
+Add-Label 'The upscaler (DLSS, DLAA, Ray Reconstruction, FSR), its mode and sharpening, frame generation (DLSS or FSR, 2x to 4x), Reflex, Anti-Lag 2 and the game''s frame rate are on the In-game tab: the same settings as the F10 menu, which can change them while you play. F9 shows frame rate and memory. F7 first person.' $script:y 580 540 $true 64 | Out-Null
+
+# ================= In-game (F10) =================
+# The game's settings as F10 shows them, read from data\7952987A\settings.ini: the upscaler and its modes,
+# frame generation and its multiplier, Reflex, Anti-Lag 2, the frame rate and the quality options.
+$script:page = New-Page 'In-game (F10)'
+$notHere = @('resolution', 'borderless', 'vehicle_camera', 'vram_limit', 'profile_quality', 'language')
+$visualDir = Join-Path $presetDir 'visual'
+Start-Column 0
+if ($gameRows.Count -eq 0) {
+    Add-Label 'The game writes its settings file at its first start: start it once and these show the same settings as its F10 menu (upscaler, frame generation, quality).' 12 10 1100 $true | Out-Null
+} else {
+    Add-Label 'The settings of the F10 menu (data\7952987A\settings.ini), written when you save or start; F10 can change them again while you play. Point at a row for what it does. Default: the game''s own value.' 12 10 1100 $true 34 | Out-Null
+    # Visual presets: every row of this tab saved under a name (bin\presets\visual\<name>.ini) and put back.
+    Add-Label 'Visual preset' 55 10 180 | Out-Null
+    $vp = New-Object System.Windows.Forms.ComboBox
+    $vp.DropDownStyle = 'DropDownList'
+    $vp.Location = New-Object System.Drawing.Point(195, 52)
+    $vp.Size = New-Object System.Drawing.Size(340, 24)
+    $script:page.Controls.Add($vp)
+    function Update-VisualList {
+        $vp.Items.Clear(); [void]$vp.Items.Add('(choose one to load it)')
+        if (Test-Path -LiteralPath $visualDir) { foreach ($f in Get-ChildItem -LiteralPath $visualDir -Filter *.ini | Sort-Object Name) { [void]$vp.Items.Add($f.BaseName) } }
+        $vp.SelectedIndex = 0
+    }
+    Update-VisualList
+    $vp.Add_SelectedIndexChanged({
+        if ($vp.SelectedIndex -le 0) { return }
+        $file = Join-Path $visualDir ($vp.SelectedItem + '.ini')
+        foreach ($line in [IO.File]::ReadAllLines($file)) {
+            if ($line -match '^\s*([a-z0-9_]+)\s*=\s*(.*?)\s*$' -and $gameChoices.Contains($Matches[1])) { Set-GameChoice $Matches[1] $Matches[2] }
+        }
+    })
+    $saveVp = New-Object System.Windows.Forms.Button
+    $saveVp.Text = 'Save as preset...'
+    $saveVp.Location = New-Object System.Drawing.Point(545, 51)
+    $saveVp.Size = New-Object System.Drawing.Size(130, 26)
+    $script:page.Controls.Add($saveVp)
+    $saveVp.Add_Click({
+        Add-Type -AssemblyName Microsoft.VisualBasic
+        $name = [Microsoft.VisualBasic.Interaction]::InputBox('A name for these settings (the rows of this tab):', 'Visual preset', '')
+        $name = ($name -replace '[^\w \.-]', '').Trim()
+        if (-not $name) { return }
+        New-Item -ItemType Directory -Force $visualDir | Out-Null
+        $out = [System.Collections.Generic.List[string]]::new()
+        $out.Add("; Visual preset '$name' (the launcher's In-game tab), $(Get-Date -Format 'yyyy-MM-dd HH:mm')")
+        foreach ($k in $gameChoices.Keys) { if ($k -notin $notHere) { $out.Add("$k = $(Get-GameChoice $k)") } }
+        [IO.File]::WriteAllLines((Join-Path $visualDir "$name.ini"), $out)
+        Update-VisualList
+    })
+    Add-Label 'Saves every row of this tab under a name; choosing one puts its values back (then Save or Start).' 56 685 440 $true | Out-Null
+
+    $sections = @(@('picture', 0, 'Picture (effect checked in the game''s code)'), @('untested', 570, 'Quality (the game reads them; the effect on a PC is untested)'))
+    foreach ($sec in $sections) {
+        $script:col = $sec[1]; $script:y = 92
+        Add-Heading $sec[2]
+        foreach ($r in $gameRows) {
+            if ($r.Section -ne $sec[0] -or $r.Key -in $notHere) { continue }
+            $items = [System.Collections.Generic.List[object]]::new()
+            foreach ($v in $r.Items) { $items.Add(@($(if ($v -eq 'default') { 'Default (the game''s)' } else { $v }), $v)) }
+            if ($items.Count -eq 0) { $items.Add(@('Default (the game''s)', 'default')) }
+            $tip = "$($r.Label). $($r.About)"
+            if ($r.When) { $tip += "`n$($r.When)" }
+            if ($r.When -match 'start') { $tip += "`nIn F10 a change here needs a restart." }
+            Add-GameChoice $r.Key $r.Label $items.ToArray() $tip $true | Out-Null
+        }
+    }
+    # "All quality options": one level put on every option of Low to Ultra, as F10 does.
+    if ($gameChoices.Contains('quality_preset')) {
+        $gameChoices['quality_preset'].Add_SelectedIndexChanged({
+            $level = Get-GameChoice 'quality_preset'
+            if ($level -notin 'low', 'medium', 'high', 'ultra') { return }
+            foreach ($r in $gameRows) {
+                $levels = @($r.Items | Where-Object { $_ -ne 'default' })
+                if ($r.Key -ne 'quality_preset' -and $gameChoices.Contains($r.Key) -and ($levels -join ',') -eq 'low,medium,high,ultra') { Set-GameChoice $r.Key $level }
+            }
+        })
+    }
+}
 
 # ================= Display =================
 $script:page = New-Page 'Display'
 Start-Column 0
 Add-Heading 'Resolution and ultrawide'
-$sizes = @(@('The game''s setting (F10)', 'default'), @("This monitor ($monitor)", 'monitor'),
-    @('3840x2160 (16:9)', '3840x2160'), @('2560x1440 (16:9)', '2560x1440'), @('1920x1080 (16:9)', '1920x1080'),
+$sizes = @(@('The game''s setting (below, F10)', 'default'), @("This monitor ($monitor) at each start", 'monitor'))
+Add-Choice 'resolution' 'Output resolution from' $sizes 'default' 'The game''s setting: the size chosen below (the same as F10''s). This monitor: its own size at every start, whatever F10 says.' | Out-Null
+$gs = @(, @('The game''s own (16:9)', 'default'))
+foreach ($z in @(@('3840x2160 (16:9)', '3840x2160'), @('2560x1440 (16:9)', '2560x1440'), @('1920x1080 (16:9)', '1920x1080'),
     @('2560x1080 (21:9 ultrawide)', '2560x1080'), @('3440x1440 (21:9 ultrawide)', '3440x1440'), @('3840x1600 (21:9 ultrawide)', '3840x1600'), @('5120x2160 (21:9 ultrawide)', '5120x2160'),
     @('3840x1080 (32:9 super ultrawide)', '3840x1080'), @('5120x1440 (32:9 super ultrawide)', '5120x1440'), @('7680x2160 (32:9 super ultrawide)', '7680x2160'),
-    @('1920x1200 (16:10)', '1920x1200'), @('2560x1600 (16:10)', '2560x1600'), @('2880x1800 (16:10)', '2880x1800'), @('3840x2400 (16:10)', '3840x2400'))
-Add-Choice 'resolution' 'Output resolution' $sizes 'default' 'The ultrawide fix: 21:9 and 32:9 fill the screen (no black bars, wider view); menus and the HUD stay 16:9 in the middle. Series X only.' | Out-Null
-Add-Choice 'borderless' 'Borderless fullscreen' @(@('The game''s setting (F10, Alt+Enter)', 'menu'), @('On', 'on'), @('Off (window)', 'off')) 'menu' 'A window that covers the whole screen: switching away is instant and G-Sync/FreeSync still works. Off: a normal window.' | Out-Null
+    @('1920x1200 (16:10)', '1920x1200'), @('2560x1600 (16:10)', '2560x1600'), @('2880x1800 (16:10)', '2880x1800'), @('3840x2400 (16:10)', '3840x2400'))) { $gs += , $z }
+Add-GameChoice 'resolution' 'Output resolution' $gs 'The ultrawide fix: 21:9 and 32:9 fill the screen (no black bars, wider view); menus and the HUD stay 16:9 in the middle. Series X only. Shared with F10 (a change there needs a restart).' | Out-Null
+Add-GameChoice 'borderless' 'Borderless fullscreen' @(@('The game''s setting (Alt+Enter)', 'default'), @('On', 'on'), @('Off (window)', 'off')) 'A window that covers the whole screen: switching away is instant and G-Sync/FreeSync still works. Off: a normal window. Shared with F10.' | Out-Null
 Add-Choice 'prompts' 'Button prompts' @(@('Auto (PlayStation when a DualSense/DS4 is in)', 'auto'), @('Xbox', 'xbox'), @('PlayStation', 'playstation'), @('Keyboard keys', 'keys')) 'auto' 'Which buttons the game''s hints show.' | Out-Null
 Start-Column 570
 Add-Heading 'Camera'
-Add-Choice 'vehicle_camera' 'Driving camera' @(@('The game''s setting (F10)', 'menu'), @('Auto (re-centres 1.5 s after the mouse)', 'auto'), @('Never re-centre', 'off'), @('The game''s own', 'on')) 'menu' 'Gimzzy''s auto-centre, for mouse players. Game build 1.0.2.1.' | Out-Null
+Add-GameChoice 'vehicle_camera' 'Driving camera' @(@('The game''s own', 'default'), @('Auto (re-centres 1.5 s after the mouse)', 'auto'), @('Never re-centre', 'off'), @('The game''s own (on)', 'on')) 'Gimzzy''s auto-centre, for mouse players. Game build 1.0.2.1. Shared with F10.' | Out-Null
 $ultra = Add-Label '' ($script:y + 10) 580 540 $true 60
 function Update-Ultra {
-    $v = Get-Choice 'resolution'; if ($v -eq 'monitor') { $v = $monitor }
+    $v = Get-Choice 'resolution'; if ($v -eq 'monitor') { $v = $monitor } else { $v = Get-GameChoice 'resolution' }
     $ultra.Text = if ($v -match '^(\d+)x(\d+)$' -and ([double]$Matches[1] / [double]$Matches[2]) -gt 1.9) {
         if ((Get-Choice '_console') -eq 's') { 'The chosen size is ultrawide: it needs the Series X (Game tab). As a Series S the game keeps its own size.' }
         else { 'Ultrawide on. If the HUD looks wrong, choose a 16:9 size here; nothing else changes.' }
     } else { '' }
 }
 $choices['resolution'].Add_SelectedIndexChanged({ Update-Ultra })
+$gameChoices['resolution'].Add_SelectedIndexChanged({ Update-Ultra })
 $cConsole.Add_SelectedIndexChanged({ Update-Ultra })
 
 # ================= Picture =================
@@ -384,7 +508,7 @@ Add-Choice 'cpu_cores' 'CPU cores' @(@('Fast cores (default)', 'fast'), @('Free 
 Start-Column 570
 Add-Heading 'Video memory'
 Add-Choice 'kept_textures' 'Kept texture levels' @(@('As much as the card allows (default)', 'default'), @('At most 16 GB', '16384'), @('At most 8 GB', '8192'), @('At most 4 GB', '4096'), @('At most 2 GB', '2048')) 'default' 'larp keeps detailed texture levels the game let go, in case it asks again: video memory fills up to just under the card''s budget and stays there. That is a cache, not a leak. Cap it to keep memory for other programs or recording.' | Out-Null
-Add-Choice 'vram_limit' 'Video memory limit' @(@('Off (Windows'' budget)', 'off'), @('90% of the card''s memory', '90'), @('85% of the card''s memory', '85'), @('80% of the card''s memory', '80'), @('75% of the card''s memory', '75'), @('70% of the card''s memory', '70'), @('65% of the card''s memory', '65'), @('60% of the card''s memory', '60'), @('55% of the card''s memory', '55'), @('50% of the card''s memory', '50')) 'off' 'Holds larp to a share of the card''s own memory (90% at most): the kept textures and the layer''s pools stay under it, leaving room for other programs, recording or a second game. The game''s own streaming is not cut by it (see its budget below).' | Out-Null
+Add-GameChoice 'vram_limit' 'Video memory limit' @(@('Default (off: Windows'' budget)', 'default'), @('Off', 'off'), @('90% of the card''s memory', '90%'), @('85% of the card''s memory', '85%'), @('80% of the card''s memory', '80%'), @('75% of the card''s memory', '75%'), @('70% of the card''s memory', '70%'), @('65% of the card''s memory', '65%'), @('60% of the card''s memory', '60%'), @('55% of the card''s memory', '55%'), @('50% of the card''s memory', '50%')) 'Holds larp to a share of the card''s own memory (90% at most): the kept textures and the layer''s pools stay under it, leaving room for other programs or recording. Shared with F10, where a change applies at once. The game''s own streaming is not cut by it (see its budget below).' | Out-Null
 Add-Choice 'card_budget' 'Video memory larp may use' @(@('What Windows allows (default)', 'default'), @('24 GB', '24576'), @('16 GB', '16384'), @('12 GB', '12288'), @('10 GB', '10240'), @('8 GB', '8192')) 'default' 'The budget larp keeps to, lower than Windows'' own when set: for a card shared with other programs, or to test how a smaller card behaves.' | Out-Null
 Add-Choice 'stream_budget' 'Game''s streaming budget' @(@('The game''s own', 'default'), @('5000 MB', '5000'), @('4000 MB', '4000'), @('3000 MB', '3000'), @('2000 MB', '2000')) 'default' 'The game''s own budget for streamed textures and geometry (6236 MB as a Series X). Lower it only for a card whose memory fills (VRAM row of F9): textures get coarser; too low and they pop.' | Out-Null
 Add-Heading 'Fast paths (turn one off only to test a problem)'
@@ -702,6 +826,15 @@ function Save-Choices {
     try { Save-Keys } catch { [System.Windows.Forms.MessageBox]::Show("Controls: $($_.Exception.Message)", 'larp-amd') | Out-Null; return $false }
     $values = [ordered]@{}
     foreach ($k in $choices.Keys) { if ($k -ne '_console') { $values[$k] = Get-Choice $k } }
+    # The game's settings: only rows changed here, so a value F10 wrote meanwhile is not overwritten.
+    $game = [ordered]@{}
+    foreach ($k in $gameChoices.Keys) { $v = Get-GameChoice $k; if ($v -ne $gameChoices[$k].AccessibleName) { $game[$k] = $v } }
+    try {
+        if ($game.Count -gt 0) {
+            Write-GameSettings $gameIni $game
+            foreach ($k in $game.Keys) { $gameChoices[$k].AccessibleName = $game[$k] }
+        }
+    } catch { [System.Windows.Forms.MessageBox]::Show("settings.ini: $($_.Exception.Message)", 'larp-amd') | Out-Null; return $false }
     try {
         Write-Options $values
         Set-Content -Path $state -Value (Get-Choice '_console') -Encoding ascii
@@ -757,7 +890,7 @@ Add-Button 'Zip logs for a report' 136 140 {
     }
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 } | Out-Null
-Add-Button 'Save' ($W - 440) 90 { if (Save-Choices) { [System.Windows.Forms.MessageBox]::Show('Saved to options.ini and bindings.ini.', 'larp-amd') | Out-Null } } | Out-Null
+Add-Button 'Save' ($W - 440) 90 { if (Save-Choices) { [System.Windows.Forms.MessageBox]::Show('Saved to options.ini, bindings.ini and the game''s settings.ini.', 'larp-amd') | Out-Null } } | Out-Null
 $startX = Add-Button 'Start (Series X)' ($W - 344) 160 { Start-Game 'x' }
 Add-Button 'Start (Series S)' ($W - 178) 160 { Start-Game 's' } | Out-Null
 

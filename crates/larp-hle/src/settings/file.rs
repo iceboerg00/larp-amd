@@ -32,6 +32,7 @@ pub(super) fn section(page: Page) -> &'static str {
     match page {
         Page::Picture => "picture",
         Page::Untested => "untested",
+        Page::Launcher => "launcher",
     }
 }
 
@@ -63,6 +64,41 @@ impl File {
                 value,
             })
         })
+    }
+
+    /// Adds each option of this build the file has no line for (one of
+    /// the settings file's pages), at default with its two comment lines,
+    /// at the end of its section (or of the file, under its header); true
+    /// if any was added.
+    pub(super) fn add_missing(&mut self) -> bool {
+        let have: std::collections::HashSet<String> = self.entries().map(|e| e.key.to_owned()).collect();
+        let mut added = false;
+        for s in SETTINGS.iter().filter(|s| s.page != Page::Launcher && !have.contains(s.key)) {
+            let block = block(s);
+            let header = format!("[{}]", section(s.page));
+            match self.lines.iter().position(|l| l.trim() == header) {
+                Some(start) => {
+                    let end = self.lines[start + 1..]
+                        .iter()
+                        .position(|l| l.trim().starts_with('['))
+                        .map_or(self.lines.len(), |n| start + 1 + n);
+                    let after = (start + 1..end).rev().find(|&i| entry(&self.lines[i]).is_some()).unwrap_or(start);
+                    let mut at = after + 1;
+                    for line in std::iter::once(String::new()).chain(block) {
+                        self.lines.insert(at, line);
+                        at += 1;
+                    }
+                }
+                None => {
+                    self.lines.push(String::new());
+                    self.lines.push(header);
+                    self.lines.push(String::new());
+                    self.lines.extend(block);
+                }
+            }
+            added = true;
+        }
+        added
     }
 
     /// `key = value` in place of the key's last line; a key the file does
@@ -162,6 +198,16 @@ fn localize_start_reason(why: &str) -> &str {
     larp_core::i18n::text(key)
 }
 
+/// An option's lines in the file: its label and what it does, its values
+/// and when a change takes effect, and its line at default.
+fn block(s: &Setting) -> Vec<String> {
+    let mut tail = format!("Values: {}. {}", values(s), when(s.when));
+    if let Some(var) = s.env {
+        tail.push_str(&format!(" {var} wins over it."));
+    }
+    vec![format!("; {}. {}", s.label, s.about), format!("; {tail}"), format!("{} = default", s.key)]
+}
+
 /// The file as it is written when there is none: every option at its
 /// default, which leaves the title's own values.
 pub(super) fn default_text() -> String {
@@ -184,17 +230,15 @@ pub(super) fn default_text() -> String {
                 "; Untested: settings the title reads whose effect on this host is not known. Quality levels:\n\
                  ; low, medium, high, ultra.\n",
             ),
+            Page::Launcher => {}
         }
         out.push_str(&format!("[{}]\n", section(page)));
         for s in SETTINGS.iter().filter(|s| s.page == page) {
             out.push('\n');
-            out.push_str(&format!("; {}. {}\n", s.label, s.about));
-            let mut tail = format!("Values: {}. {}", values(s), when(s.when));
-            if let Some(var) = s.env {
-                tail.push_str(&format!(" {var} wins over it."));
+            for line in block(s) {
+                out.push_str(&line);
+                out.push('\n');
             }
-            out.push_str(&format!("; {tail}\n"));
-            out.push_str(&format!("{} = default\n", s.key));
         }
     }
     out

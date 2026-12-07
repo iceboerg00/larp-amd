@@ -54,6 +54,19 @@ pub(crate) fn in_chain(name: &str) -> bool {
         || has("BatchNoCull")
         || has("CullMaskPass")
         || n == "CS_Visibility"
+        || shadow(n)
+}
+
+/// The sun's tiled shadow passes and their masks: skipped while they are
+/// built, the lit picture shows blocky 16 x 16 tiles from another frame's
+/// shadow mask until they are (minutes after an update). Waited for like
+/// the culling: one pause the first time instead.
+fn shadow(n: &str) -> bool {
+    n.starts_with("CS_ShadowRenderTiled")
+        || n.starts_with("CS_GenerateShadowMasks")
+        || n.starts_with("CS_DenoiseShadowMask")
+        || n.starts_with("CS_ShadowTileBalance")
+        || n.starts_with("CS_ShadowTile")
 }
 
 /// Whether a `stage` shader with `container` is part of the culling chain

@@ -26,13 +26,13 @@
 use std::sync::OnceLock;
 
 /// Raised for a change to what the translation makes on every host.
-pub const EPOCH: u32 = 1;
+pub const EPOCH: u32 = 2;
 
 /// The code paths only some hosts take, each with its revision ([`active`]
 /// says which a host takes). Raised for a change to what that path makes.
 pub const REVISIONS: &[(&str, u32)] = &[
     // Programs lowered with the forms for 32-lane waves (`host_uses_wave32`).
-    ("wave32", 2),
+    ("wave32", 3),
     // A host of 64-lane waves retrying with the 32-lane forms what does not
     // translate for 64 (`host_runs_wave64`).
     ("wave64_retry", 1),

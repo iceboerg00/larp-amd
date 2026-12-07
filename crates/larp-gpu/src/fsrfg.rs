@@ -277,6 +277,13 @@ pub(crate) fn wrap(
     if !proxy_asked() || proxy() {
         return Err(Some(swap_chain));
     }
+    // Streamline's swap chain is a proxy too, and DLSS-G presents through it: AMD's wrapped
+    // over it took the presents, and DLSS-G showed no generated frame (presented_each 0).
+    // FSR frame generation is then paced by the layer, as with LARP_FSR_FG_PROXY off.
+    if crate::streamline::active() {
+        tracing::info!("FSR frame generation: AMD's swap chain not used, Streamline's is the swap chain (DLSS frame generation through it)");
+        return Err(Some(swap_chain));
+    }
     let Some(api) = ffx::api() else {
         tracing::warn!("FSR frame generation: AMD's swap chain was asked for, but there is no FidelityFX runtime");
         return Err(Some(swap_chain));

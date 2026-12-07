@@ -81,6 +81,12 @@ pub enum Target {
     /// each at each level for some seconds, the frame rate and the card's
     /// busy share written to `logs\\settings-profile.csv`. 0 stop, 1 run.
     Profile,
+    /// The layer's video memory limit as a share of the card's own memory
+    /// (`larp_gpu::cardmem::ask_percent`): 0 off, else 50 to 90.
+    VramLimit,
+    /// One of the launcher's options (`options.ini`, its key the setting's),
+    /// `default` the value it has there when it is not set.
+    Launcher { default: &'static str },
     /// A size, two u32 fields of the title's settings block: the width at
     /// `width_at`, the height at `height_at`. Its choices' values are
     /// [`size`]'s.
@@ -112,6 +118,8 @@ impl Target {
             Target::VehicleCamera => Some("auto"),
             Target::QualityPreset => Some("each option as set"),
             Target::Profile => Some("off"),
+            Target::VramLimit => Some("off"),
+            Target::Launcher { default } => Some(default),
         }
     }
 
@@ -137,6 +145,8 @@ impl Target {
             | Target::VehicleCamera
             | Target::QualityPreset
             | Target::Profile
+            | Target::VramLimit
+            | Target::Launcher { .. }
             | Target::Language => false,
         }
     }
@@ -187,6 +197,9 @@ pub enum Page {
     Picture,
     /// Fields the title reads whose effect on this host is not known.
     Untested,
+    /// The launcher's options (`options.ini`): read at the start, so a
+    /// change in the menu is written there and taken at the next start.
+    Launcher,
 }
 
 /// One value offered: its text in the file and the menu, and the number
@@ -226,6 +239,26 @@ const QUALITY: &[Choice] = &[c("low", 0.0), c("medium", 1.0), c("high", 2.0), c(
 
 const fn field(at: usize, kind: Kind) -> Target {
     Target::Field { at, kind }
+}
+
+/// One of the launcher's options ([`Page::Launcher`]).
+const fn launcher(
+    key: &'static str,
+    label: &'static str,
+    about: &'static str,
+    default: &'static str,
+    choices: &'static [Choice],
+) -> Setting {
+    Setting {
+        key,
+        page: Page::Launcher,
+        label,
+        about,
+        target: Target::Launcher { default },
+        choices,
+        when: When::Start("set in options.ini; the game reads it at its start"),
+        env: None,
+    }
 }
 
 const fn untested(
@@ -475,6 +508,16 @@ pub const SETTINGS: &[Setting] = &[
         env: Some("LARP_TEXTURE_DETAIL"),
     },
     Setting {
+        key: "vram_limit",
+        page: Page::Picture,
+        label: "Video memory limit",
+        about: "Holds the layer to a share of the card's own memory (90% at most): its kept textures and pools stay under it, leaving room for other programs or recording. The game's own streaming has its budget in the launcher.",
+        target: Target::VramLimit,
+        choices: &[c("off", 0.0), c("90%", 90.0), c("85%", 85.0), c("80%", 80.0), c("75%", 75.0), c("70%", 70.0), c("65%", 65.0), c("60%", 60.0), c("55%", 55.0), c("50%", 50.0)],
+        when: When::Now,
+        env: Some("LARP_CARD_BUDGET_PERCENT"),
+    },
+    Setting {
         key: "first_person",
         page: Page::Picture,
         label: "First-person view",
@@ -702,4 +745,44 @@ pub const SETTINGS: &[Setting] = &[
     untested("vrs_enabled", "Variable-rate shading", "Variable-rate shading.", 0x619, Kind::Bool, SWITCH, When::Now),
     untested("timecycle_quality", "Time-of-day quality", "Quality of the time-of-day effects.", 0x61c, Kind::I32, QUALITY, When::Now),
     untested("manual_mip_bias", "Texture level bias", "Texture level bias added by hand (below 0 sharper, above 0 blurrier).", 0x620, Kind::F32, &[c("-2", -2.0), c("-1", -1.0), c("-0.5", -0.5), c("0", 0.0), c("0.5", 0.5), c("1", 1.0)], When::Now),
+    // The launcher's options (options.ini), shown and changed in the menu; taken at the next start.
+    launcher("frame_cap", "Frame cap", "Frames shown a second at most: auto keeps it under the monitor's refresh so G-Sync/FreeSync stays on.", "auto", &[c("auto", 0.0), c("off", 1.0), c("60", 2.0), c("72", 3.0), c("90", 4.0), c("116", 5.0), c("120", 6.0), c("138", 7.0), c("141", 8.0), c("144", 9.0), c("157", 10.0), c("165", 11.0), c("224", 12.0), c("240", 13.0)]),
+    launcher("streamline", "NVIDIA Streamline", "DLSS frame generation through Streamline (off: through NGX). NVIDIA cards only.", "off", &[c("off", 0.0), c("on", 1.0)]),
+    launcher("xess_fg", "Intel XeSS frame generation", "XeSS frame generation in place of F10's (any card); Streamline is off with it.", "off", &[c("off", 0.0), c("2", 1.0), c("3", 2.0), c("4", 3.0)]),
+    launcher("fg_proxy", "FSR frame generation pacing", "on: AMD's swap chain (not over Streamline's); off: the layer paces.", "on", &[c("on", 0.0), c("off", 1.0)]),
+    launcher("fsr_fg_version", "FSR frame generation version", "default: the newest the card offers.", "default", &[c("default", 0.0), c("3.1", 1.0), c("4.0", 2.0)]),
+    launcher("fg_hudless", "Frame generation without HUD", "Generated frames made from the picture without the HUD.", "off", &[c("off", 0.0), c("on", 1.0)]),
+    launcher("dlss_preset", "DLSS model preset", "DLSS Super Resolution's model: K quality, M fast, L sharper, J less ghosting.", "default", &[c("default", 0.0), c("k", 1.0), c("j", 2.0), c("l", 3.0), c("m", 4.0)]),
+    launcher("dlss_nr", "DLSS 5 neural rendering", "DLSS 5's 3D-Guided Neural Rendering after DLSS (the model added in the launcher).", "off", &[c("off", 0.0), c("on", 1.0)]),
+    launcher("dlss_nr_build", "DLSS 5 model build", "standard for RTX 50, fp16 for older RTX cards.", "standard", &[c("standard", 0.0), c("fp16", 1.0)]),
+    launcher("dlss_nr_intensity", "DLSS 5 intensity", "How much of the model's picture shows.", "1.0", &[c("1.0", 0.0), c("0.75", 1.0), c("0.5", 2.0), c("0.25", 3.0)]),
+    launcher("dlss_nr_structure", "DLSS 5 structure", "Surface detail the model adds.", "0.7", &[c("0.7", 0.0), c("1.0", 1.0), c("0.5", 2.0), c("0.3", 3.0), c("0", 4.0)]),
+    launcher("dlss_nr_tone", "DLSS 5 tone", "How much the model changes lighting.", "0.3", &[c("0.3", 0.0), c("0.5", 1.0), c("0.7", 2.0), c("0.1", 3.0), c("0", 4.0)]),
+    launcher("dlss_nr_skin", "DLSS 5 characters", "Structure strength on characters.", "0.5", &[c("0.5", 0.0), c("0.3", 1.0), c("0.7", 2.0), c("1.0", 3.0), c("0", 4.0)]),
+    launcher("dlss_nr_model", "DLSS 5 look", "NVIDIA's three looks.", "a", &[c("a", 0.0), c("b", 1.0), c("c", 2.0)]),
+    launcher("dlss_nr_network", "DLSS 5 network", "b lighter, a full.", "b", &[c("b", 0.0), c("a", 1.0)]),
+    launcher("dlss_nr_automask", "DLSS 5 auto mask", "The model finds characters itself.", "on", &[c("on", 0.0), c("off", 1.0)]),
+    launcher("hdr", "HDR10 output", "HDR when Windows' HDR is on; the game then offers its HDR mode and menu.", "off", &[c("off", 0.0), c("on", 1.0)]),
+    launcher("hdr_paper_white", "HDR menu and HUD brightness", "Paper white in nits.", "150", &[c("150", 0.0), c("100", 1.0), c("200", 2.0), c("250", 3.0), c("300", 4.0)]),
+    launcher("hdr_max_nits", "HDR peak brightness", "display: what Windows reports.", "display", &[c("display", 0.0), c("400", 1.0), c("600", 2.0), c("1000", 3.0), c("1500", 4.0), c("4000", 5.0)]),
+    launcher("prompts", "Button prompts", "Which buttons the game's hints show.", "auto", &[c("auto", 0.0), c("xbox", 1.0), c("playstation", 2.0), c("keys", 3.0)]),
+    launcher("precompile", "Precompile before start", "Builds the shaders of earlier runs before the game starts.", "on", &[c("on", 0.0), c("off", 1.0)]),
+    launcher("compile_async", "Build shaders in the background", "A draw whose shader is not built is skipped meanwhile, not waited for.", "on", &[c("on", 0.0), c("off", 1.0)]),
+    launcher("cull_first", "Visible shaders first", "The visibility shaders are built first and waited for.", "on", &[c("on", 0.0), c("off", 1.0)]),
+    launcher("threads_auto", "Thread pools by CPU", "Worker counts from the CPU's cores.", "on", &[c("on", 0.0), c("off", 1.0)]),
+    launcher("compile_threads", "Shader build threads", "Threads that build shaders.", "default", &[c("default", 0.0), c("max", 1.0), c("8", 2.0), c("4", 3.0)]),
+    launcher("pipeline_hold", "First screen waits for", "all: every shader made before; drawn: those drawn before.", "all", &[c("all", 0.0), c("drawn", 1.0)]),
+    launcher("pipeline_wait", "When a shader is late", "full waits; a number skips the draw after that many ms (new materials can show black).", "full", &[c("full", 0.0), c("8", 1.0), c("4", 2.0)]),
+    launcher("cpu_cores", "CPU cores", "fast: the fast cores; free: Windows places the threads.", "fast", &[c("fast", 0.0), c("free", 1.0), c("title", 2.0)]),
+    launcher("kept_textures", "Kept texture levels (MB)", "The most detail the layer keeps of textures the game let go.", "default", &[c("default", 0.0), c("16384", 1.0), c("8192", 2.0), c("4096", 3.0), c("2048", 4.0)]),
+    launcher("card_budget", "Video memory larp may use (MB)", "A lower budget than Windows' own.", "default", &[c("default", 0.0), c("24576", 1.0), c("16384", 2.0), c("12288", 3.0), c("10240", 4.0), c("8192", 5.0)]),
+    launcher("stream_budget", "Game's streaming budget (MB)", "Lower only for a card whose memory fills.", "default", &[c("default", 0.0), c("5000", 1.0), c("4000", 2.0), c("3000", 3.0), c("2000", 4.0)]),
+    launcher("heap_first_lane", "AMD: RX 6000 world crash fix", "default: on for RX 6000. Rebuilds all shaders.", "default", &[c("default", 0.0), c("on", 1.0), c("off", 2.0)]),
+    launcher("heap_nonuniform", "AMD: RX 6000 cutscene fix", "default: on for RX 6000. Rebuilds all shaders.", "default", &[c("default", 0.0), c("on", 1.0), c("off", 2.0)]),
+    launcher("no_live_quads", "AMD: world-entry crash fix", "default: three known shaders; all takes hours to build.", "default", &[c("default", 0.0), c("off", 1.0), c("all", 2.0)]),
+    launcher("amd_leave_out", "AMD: RX 9000 mission crash fix", "default: on RX 9000.", "default", &[c("default", 0.0), c("off", 1.0), c("on", 2.0)]),
+    launcher("wave_lanes", "AMD: shader wave width", "RX 9000 with a black picture: 32. Rebuilds all shaders.", "default", &[c("default", 0.0), c("32", 1.0), c("64", 2.0)]),
+    launcher("gpu_debug", "GPU crash data", "For crash reports; costs speed.", "off", &[c("off", 0.0), c("on", 1.0)]),
+    launcher("audio_reverb", "Audio reverb", "The game's convolution reverb.", "on", &[c("on", 0.0), c("off", 1.0)]),
+    launcher("audio_gain", "Audio gain", "Louder or quieter than the game's mix.", "default", &[c("default", 0.0), c("0.5", 1.0), c("1.5", 2.0), c("2", 3.0)]),
 ];

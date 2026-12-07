@@ -22,7 +22,7 @@ if (-not (Test-Path $title)) { throw "no game at ${title}: choose the game folde
 $hex = '[0-9a-f]{16}'
 $spec = [ordered]@{
     # 4.5's
-    frame_rate      = @('60', '^(30|40|60)$', '30, 40 or 60')
+    frame_rate      = @('menu', '^(menu|30|40|60)$', 'menu, 30, 40 or 60')
     stream_budget   = @('default', '^(default|[1-9][0-9]{0,6})$', 'default or a number of MB (as 2000)')
     wave_lanes      = @('default', '^(default|32|64)$', 'default, 32 or 64')
     darner_mouse    = @('off', '^(off|on)$', 'off or on')
@@ -79,11 +79,16 @@ $spec = [ordered]@{
     hdr_paper_white = @('150', '^([89][0-9]|[1-4][0-9]{2}|500)$', 'a number of nits from 80 to 500')
     hdr_max_nits    = @('display', '^(display|[2-9][0-9]{2}|[1-9][0-9]{3}|10000)$', 'display or a number of nits from 200 to 10000')
     card_budget     = @('default', '^(default|[1-9][0-9]{3,5})$', 'default or a number of MB (as 16384)')
-    vram_limit      = @('off', '^(off|90|85|80|75|70|65|60|55|50)$', 'off or a share from 50 to 90 (as 80)')
+    vram_limit      = @('menu', '^(menu|off|90|85|80|75|70|65|60|55|50)$', 'menu, off or a share from 50 to 90 (as 80)')
 }
 # Options earlier packages wrote that no longer do anything: read and passed over.
 $gone = @('opt_null_skip')
 $ini = Join-Path $here 'options.ini'
+# Options the game's settings file (F10) now owns: moved there once, so F10 can change them again.
+. (Join-Path $bin 'gamesettings.ps1')
+# A first start: the game at 60 frames a second, as the launcher always ran it (its console cap is 30).
+if (-not (Test-Path -LiteralPath (Get-GameSettingsPath $here))) { Write-GameSettings (Get-GameSettingsPath $here) ([ordered]@{ frame_rate = '60' }) }
+foreach ($m in Move-OptionsToGame $ini (Get-GameSettingsPath $here)) { Write-Host "options.ini: $m moved to the game's settings (data\7952987A\settings.ini, F10)" }
 $opt = @{}
 foreach ($k in $spec.Keys) { $opt[$k] = $spec[$k][0] }
 if (Test-Path $ini) {
@@ -152,7 +157,7 @@ if ($resolution -ne 'default' -and $resolution -notin $listed) {
 Get-ChildItem env:LARP_* | ForEach-Object { Remove-Item "env:$($_.Name)" }
 $env:LARP_CACHE_DIR = Join-Path $here 'cache'
 $env:LARP_DATA_DIR = Join-Path $here 'data'
-$env:LARP_FRAME_RATE = $opt['frame_rate']
+$env:LARP_OPTIONS_INI = $ini
 $env:LARP_DLSS_PATH = Join-Path $bin 'dlss'
 $env:LARP_FSR_PATH = Join-Path $bin 'fsr'
 if ($opt['wave_lanes'] -ne 'default') { $env:LARP_HOST_MAX_WAVE = $opt['wave_lanes'] }
@@ -182,20 +187,22 @@ if ($opt['defer_discards'] -eq 'on') { $env:LARP_DEFER_DISCARDS = '1' }
 if ($opt['pipeline_hold'] -eq 'drawn') { $env:LARP_PIPELINE_HOLD = 'drawn' }
 if ($opt['fg_proxy'] -eq 'on') { $env:LARP_FSR_FG_PROXY = '1' }
 if ($xess) { $env:LARP_XESS_FG = $opt['xess_fg']; $env:LARP_XESS_PATH = Join-Path $bin 'xess' }
-if ($opt['antilag2'] -eq 'on') { $env:LARP_ANTILAG2 = '1' }
-if ($opt['antilag2'] -eq 'off') { $env:LARP_ANTILAG2 = '0' }
 if ($opt['heap_first_lane'] -eq 'on') { $env:LARP_HEAP_FIRST_LANE = '1' }
 if ($opt['heap_first_lane'] -eq 'off') { $env:LARP_HEAP_FIRST_LANE = '0' }
 if ($opt['audio_gain'] -ne 'default') { $env:LARP_DSP_GAIN = $opt['audio_gain'] }
 if ($opt['audio_reverb'] -eq 'off') { $env:LARP_DSP_CONVOLVE = '0' }
 if ($opt['byte_views'] -eq 'off') { $env:LARP_BYTE_VIEWS = '0' }
 if ($opt['shader_replace'] -eq 'off') { $env:LARP_SHADER_REPLACE = '0' }
-if ($resolution -ne 'default') { $env:LARP_RESOLUTION = $resolution }
-if ($opt['borderless'] -ne 'menu') { $env:LARP_BORDERLESS = $opt['borderless'] }
+# A size the game's settings list is set there (F10); only the monitor's own size, when it is not one, is fixed here.
+if ($resolution -ne 'default') {
+    if ($resolution -in $GameSizes) { Write-GameSettings (Get-GameSettingsPath $here) ([ordered]@{ resolution = $resolution }) }
+    else { $env:LARP_RESOLUTION = $resolution }
+}
 if ($opt['prompts'] -ne 'auto') { $env:LARP_PROMPTS = $opt['prompts'] }
-if ($opt['vehicle_camera'] -ne 'menu') { $env:LARP_VEHICLE_AUTO_CENTER = $opt['vehicle_camera'] }
 $env:LARP_FRAME_CAP = $opt['frame_cap']
-if ($opt['streamline'] -eq 'off') { $env:LARP_STREAMLINE = '0' }
+# Streamline's swap chain and Intel's cannot both be the swap chain: XeSS frame generation, asked
+# for, goes without Streamline.
+if ($opt['streamline'] -eq 'off' -or $xess) { $env:LARP_STREAMLINE = '0' }
 if ($opt['compile_async'] -eq 'off') { $env:LARP_COMPILE_ASYNC = '0' }
 if ($opt['cull_first'] -eq 'off') { $env:LARP_CULL_FIRST = '0' }
 if ($opt['threads_auto'] -eq 'off') { $env:LARP_THREADS_AUTO = '0' }
@@ -206,7 +213,6 @@ if ($opt['opt_list_reuse'] -eq 'off') { $env:LARP_OPT_LIST_REUSE = '0' }
 if ($opt['opt_release_held'] -eq 'off') { $env:LARP_OPT_RELEASE_HELD = '0' }
 if ($opt['opt_window_clip'] -eq 'off') { $env:LARP_OPT_WINDOW_CLIP = '0' }
 if ($opt['kept_textures'] -ne 'default') { $env:LARP_KEPT_MIPS_MB = $opt['kept_textures'] }
-if ($opt['vram_limit'] -ne 'off') { $env:LARP_CARD_BUDGET_PERCENT = $opt['vram_limit'] }
 if ($opt['dlss_preset'] -ne 'default') { $env:LARP_DLSS_PRESET = $opt['dlss_preset'] }
 # HDR10: the game's HDR mode and its HDR menu show only with it (Windows' HDR must be on too).
 if ($opt['hdr'] -eq 'on') {
@@ -296,7 +302,7 @@ if ($opt['card_budget'] -ne 'default') { $args_ += @('--card-budget', $opt['card
 $args_ += '--'
 if (-not $Intro) { $args_ += '-skipToIIS' }
 Write-Host "game: $title, as an Xbox Series $(if ($SeriesS) { 'S' } else { 'X' })"
-Write-Host "options.ini: $($opt['frame_rate']) frames a second, frame cap $($opt['frame_cap']), stream budget $($opt['stream_budget'])"
+Write-Host "options.ini: frame cap $($opt['frame_cap']), stream budget $($opt['stream_budget'])"
 Write-Host "log:  $log"
 $p = Start-Process -FilePath (Join-Path $bin 'larp.exe') -ArgumentList $args_ -NoNewWindow -PassThru `
     -RedirectStandardOutput $log -RedirectStandardError "$log.err"

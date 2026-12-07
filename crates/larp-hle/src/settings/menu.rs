@@ -46,8 +46,8 @@ pub(super) struct Menu {
     open: bool,
     page: usize,
     /// Per page: the option the cursor is on and the first one shown.
-    cursor: [usize; 2],
-    top: [usize; 2],
+    cursor: [usize; 3],
+    top: [usize; 3],
     /// While a value is being chosen: its index in the option's picks
     /// (0 the default).
     edit: Option<usize>,
@@ -61,7 +61,7 @@ pub(super) struct Menu {
     note: Option<String>,
 }
 
-const PAGES: [Page; 2] = [Page::Picture, Page::Untested];
+const PAGES: [Page; 3] = [Page::Picture, Page::Untested, Page::Launcher];
 
 /// The options of page `page`, by index into the state's.
 fn on_page(s: &State, page: usize) -> Vec<usize> {
@@ -211,11 +211,23 @@ pub(super) fn change(s: &mut State, o: usize, to: Pick) {
     }
     let (was, def) = (opt.text(opt.wanted), opt.def);
     opt.wanted = to;
-    let text = to.map_or("default", |i| def.choices[i].text);
-    s.file.set(def.key, text, def.page);
-    let saved = match save(&s.path, &s.file.text()) {
-        Ok(()) => format!("written to {}", s.path.display()),
-        Err(e) => format!("not written to {} ({e})", s.path.display()),
+    let saved = if let Target::Launcher { default } = def.target {
+        // The launcher's option: its line in options.ini, read at the next start.
+        let text = to.map_or(default, |i| def.choices[i].text);
+        match super::options_ini::set(def.key, text) {
+            Ok(path) => format!("written to {}; restart the game to apply it", path.display()),
+            Err(e) => {
+                s.menu.note = Some(format!("Not saved: {e}"));
+                format!("not written ({e})")
+            }
+        }
+    } else {
+        let text = to.map_or("default", |i| def.choices[i].text);
+        s.file.set(def.key, text, def.page);
+        match save(&s.path, &s.file.text()) {
+            Ok(()) => format!("written to {}", s.path.display()),
+            Err(e) => format!("not written to {} ({e})", s.path.display()),
+        }
     };
     let opt = &mut s.opts[o];
     let when = match opt.when(s.live) {
@@ -362,6 +374,7 @@ fn show(s: &State) {
     let page_names = [
         larp_core::i18n::text("menu.page.picture"),
         larp_core::i18n::text("menu.page.untested"),
+        "Launcher",
     ];
     let tabs_width: u16 = page_names
         .iter()
@@ -383,6 +396,7 @@ fn show(s: &State) {
     let about_page = match PAGES[page] {
         Page::Picture => larp_core::i18n::text("menu.page_about.picture"),
         Page::Untested => larp_core::i18n::text("menu.page_about.untested"),
+        Page::Launcher => "The launcher's options (options.ini): a change is written there and needs a restart.",
     };
     rows.push(row(
         Band::Plain,
