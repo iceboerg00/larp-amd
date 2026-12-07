@@ -171,14 +171,35 @@ fn effective_block_value(
     explicit: Option<f64>,
     external_upscaler_active: bool,
     keep_taa: bool,
+    title: Option<f64>,
 ) -> Option<f64> {
     if explicit.is_some() {
-        return explicit;
+        return floor(key, explicit, title);
     }
     if key == "taa" && external_upscaler_active && !keep_taa {
         return Some(0.0);
     }
-    None
+    floor(key, None, title)
+}
+
+/// What `key` is written as: `written` (ours, or `None` to leave the title's `title`), raised
+/// to a floor for the settings that have one (from larp-dilih 1.2/1.2.2). Ray-traced sun
+/// shadows run at Medium at least: their Low gives blocky tiles (`LARP_RT_SUN_FLOOR=0` allows
+/// it). Soft shadows left at default run at Low: above it the soft-shadow pass leaves 16 x 16
+/// blocky tiles on lit floors, walls and people that grow over a session; a value the player
+/// picks (F10) is kept.
+fn floor(key: &str, written: Option<f64>, title: Option<f64>) -> Option<f64> {
+    const RT_SUN_SHADOWS_MIN: f64 = 1.0;
+    static SUN_FLOOR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let sun_floor = *SUN_FLOOR.get_or_init(|| std::env::var("LARP_RT_SUN_FLOOR").map_or(true, |v| v.trim() != "0"));
+    if sun_floor && key == "rt_directional_shadows" && written.or(title).is_some_and(|v| v < RT_SUN_SHADOWS_MIN) {
+        return Some(RT_SUN_SHADOWS_MIN);
+    }
+    const SOFT_SHADOWS_DEFAULT: f64 = 0.0;
+    if key == "shadow_soft_shadows" && written.is_none() && title.is_some_and(|v| v > SOFT_SHADOWS_DEFAULT) {
+        return Some(SOFT_SHADOWS_DEFAULT);
+    }
+    written
 }
 
 fn state() -> std::sync::MutexGuard<'static, Option<State>> {
@@ -774,7 +795,7 @@ pub unsafe fn applying(block: *mut u8) {
         let Some(was) = (unsafe { get(block, o.def.target) }) else {
             continue;
         };
-        match effective_block_value(o.def.key, o.written(), external_upscaler, keep_taa) {
+        match effective_block_value(o.def.key, o.written(), external_upscaler, keep_taa, Some(was)) {
             None => o.title = Some(was),
             Some(v) => {
                 if first {
@@ -883,6 +904,7 @@ pub unsafe fn asking(manager: usize) {
                 pick.map(|i| o.def.choices[i].value),
                 external_upscaler,
                 keep_taa,
+                o.title,
             )
             .or(o.title)
         {
@@ -934,16 +956,16 @@ mod tests {
     #[test]
     fn taa_bypass_follows_external_upscaler_and_explicit_overrides() {
         // Default TAA is bypassed to 0 when an external upscaler (DLSS/FSR/DittoSR) is active.
-        assert_eq!(effective_block_value("taa", None, true, false), Some(0.0));
+        assert_eq!(effective_block_value("taa", None, true, false, None), Some(0.0));
         // Title's own upscaler leaves TAA untouched so the title's default (1) applies.
-        assert_eq!(effective_block_value("taa", None, false, false), None);
+        assert_eq!(effective_block_value("taa", None, false, false, None), None);
         // Explicit user choice (menu or options.ini) always wins over automatic bypass.
-        assert_eq!(effective_block_value("taa", Some(1.0), true, false), Some(1.0));
-        assert_eq!(effective_block_value("taa", Some(2.0), true, false), Some(2.0));
+        assert_eq!(effective_block_value("taa", Some(1.0), true, false, None), Some(1.0));
+        assert_eq!(effective_block_value("taa", Some(2.0), true, false, None), Some(2.0));
         // LARP_KEEP_GAME_TAA=1 opt-out preserves the title's TAA pass even with external upscaling.
-        assert_eq!(effective_block_value("taa", None, true, true), None);
+        assert_eq!(effective_block_value("taa", None, true, true, None), None);
         // Other settings are unaffected.
-        assert_eq!(effective_block_value("sharpen", None, true, false), None);
+        assert_eq!(effective_block_value("sharpen", None, true, false, None), None);
     }
 
     #[test]
