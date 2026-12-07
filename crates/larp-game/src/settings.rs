@@ -696,7 +696,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "rt_preset",
         page: Page::RayTracing,
         label: "All ray tracing",
-        about: "Sets every option of this page (Low to Ultra) to one level, the switches on above Low, to compare ray tracing across the board; each can then be changed on its own. Ray-traced sun shadows stay at Medium at least. Ray Reconstruction (upscaler DLSS-RR, Picture page) is NVIDIA's denoiser for all of them.",
+        about: "Sets every option of this page (Low to Ultra) to one level, the switches on above Low, to compare ray tracing across the board; each can then be changed on its own. Default puts every one back to the title's own (the console's). Ray-traced sun shadows stay at Medium at least. Ray Reconstruction (upscaler DLSS-RR, Picture page) is NVIDIA's denoiser for all of them.",
         target: Target::RtPreset,
         choices: QUALITY,
         when: When::Now,

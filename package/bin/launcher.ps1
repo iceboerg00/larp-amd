@@ -435,9 +435,11 @@ if ($gameRows.Count -eq 0) {
         $gameChoices['rt_preset'].Add_SelectedIndexChanged({
             $level = Get-GameChoice 'rt_preset'
             $at = [array]::IndexOf(@('low', 'medium', 'high', 'ultra'), $level)
-            if ($at -lt 0) { return }
             foreach ($r in $gameRows) {
                 if ($r.Section -ne 'ray_tracing' -or $r.Key -eq 'rt_preset' -or -not $gameChoices.Contains($r.Key)) { continue }
+                # Default: every row back to the game's own (the console's) values.
+                if ($level -eq 'default') { Set-GameChoice $r.Key 'default'; continue }
+                if ($at -lt 0) { return }
                 $values = @($r.Items | Where-Object { $_ -ne 'default' })
                 if (($values -join ',') -eq 'low,medium,high,ultra') { Set-GameChoice $r.Key $level }
                 elseif (($values -join ',') -eq 'off,on') { Set-GameChoice $r.Key $(if ($at -eq 0) { 'off' } else { 'on' }) }
@@ -449,7 +451,7 @@ if ($gameRows.Count -eq 0) {
     if ($gameChoices.Contains('quality_preset')) {
         $gameChoices['quality_preset'].Add_SelectedIndexChanged({
             $level = Get-GameChoice 'quality_preset'
-            if ($level -notin 'low', 'medium', 'high', 'ultra') { return }
+            if ($level -notin 'default', 'low', 'medium', 'high', 'ultra') { return }
             foreach ($r in $gameRows) {
                 $levels = @($r.Items | Where-Object { $_ -ne 'default' })
                 if ($r.Key -ne 'quality_preset' -and $gameChoices.Contains($r.Key) -and ($levels -join ',') -eq 'low,medium,high,ultra') { Set-GameChoice $r.Key $level }

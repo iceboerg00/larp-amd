@@ -258,6 +258,21 @@ pub(super) fn change(s: &mut State, o: usize, to: Pick) {
         }
     }
     // Every quality option (Low to Ultra) to the preset's level; one a variable fixes is left.
+    // A preset set back to default: every option it covers back to the title's own value (the
+    // console's), to start a comparison from what the title ships with.
+    if matches!(def.target, Target::RtPreset | Target::QualityPreset) && to.is_none() {
+        let rows: Vec<usize> = if def.target == Target::RtPreset {
+            (0..s.opts.len())
+                .filter(|&i| s.opts[i].def.page == Page::RayTracing && s.opts[i].def.target.in_block() && s.opts[i].env.is_none())
+                .collect()
+        } else {
+            super::profile::quality_options(s)
+        };
+        for &i in &rows {
+            change(s, i, None);
+        }
+        println!("settings       menu: {} default: {} options back to the title's own", def.key, rows.len());
+    }
     // Every option of the ray-tracing page to the level, its switches on above Low.
     if def.target == Target::RtPreset
         && let Some(level) = to
