@@ -408,6 +408,12 @@ if ($gameRows.Count -eq 0) {
         if ($vp.SelectedIndex -le 0) { return }
         $file = Join-Path $visualDir ($vp.SelectedItem + '.ini')
         foreach ($line in [IO.File]::ReadAllLines($file)) {
+            # launcher.<key> = value: one of the launcher's own options (options.ini; _console the console).
+            if ($line -match '^\s*launcher\.([a-z0-9_]+)\s*=\s*(.*?)\s*$' -and $choices.Contains($Matches[1])) {
+                $c = $choices[$Matches[1]]; $v = $Matches[2]
+                for ($i = 0; $i -lt $c.Tag.Count; $i++) { if ($c.Tag[$i][1] -eq $v) { $c.SelectedIndex = $i; break } }
+                continue
+            }
             # (Not the two presets: set, they would put every row they cover to one level.)
             if ($line -match '^\s*([a-z0-9_]+)\s*=\s*(.*?)\s*$' -and $gameChoices.Contains($Matches[1]) -and $Matches[1] -notin $presetRows) { Set-GameChoice $Matches[1] $Matches[2] }
         }
