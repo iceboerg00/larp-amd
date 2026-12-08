@@ -167,13 +167,22 @@ unsafe fn decode(base: usize, begin: u32, end: u32, mut each: impl FnMut(&Instru
     let bytes = unsafe { std::slice::from_raw_parts((base + begin as usize) as *const u8, (end - begin) as usize) };
     let mut at = 0;
     let mut ins = Instruction::default();
+    // One decoder for the section: a fresh one per candidate (including one
+    // per data byte that does not decode) was rebuilt for every byte.
+    let mut decoder = Decoder::with_ip(64, bytes, (base + begin as usize) as u64, DecoderOptions::NONE);
     while at < bytes.len() {
         if bytes[at] == 0xCC {
             at += 1;
             continue;
         }
-        let mut decoder = Decoder::with_ip(64, &bytes[at..], (base + begin as usize + at) as u64, DecoderOptions::NONE);
-        let mut good = 0;
+        // `at` is below the section's length, so this cannot fail; a refusal
+        // would leave the decoder unable to make progress.
+        if decoder.set_position(at).is_err() {
+            break;
+        }
+        decoder.set_ip((base + begin as usize + at) as u64);
+        // Absolute, because the decoder now spans the whole section.
+        let mut good = at;
         while decoder.can_decode() {
             decoder.decode_out(&mut ins);
             if ins.is_invalid() {
@@ -182,7 +191,7 @@ unsafe fn decode(base: usize, begin: u32, end: u32, mut each: impl FnMut(&Instru
             each(&ins, &decoder);
             good = decoder.position();
         }
-        at += good.max(1);
+        at = good.max(at + 1);
     }
 }
 

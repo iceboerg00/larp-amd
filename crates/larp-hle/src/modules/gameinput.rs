@@ -29,7 +29,38 @@ pub mod mouse;
 mod playstation;
 mod script;
 mod sdl;
+#[cfg(feature = "diagnostics")]
 mod stats;
+/// Release: the counters feed only the diagnostics report, so every call
+/// does nothing (the same split `dstorage::stats` uses).
+#[cfg(not(feature = "diagnostics"))]
+mod stats {
+    use std::time::Duration;
+
+    use super::PadState;
+
+    #[derive(Clone, Copy)]
+    pub(super) enum Call {
+        Current,
+        Next,
+        Previous,
+        Temporal,
+    }
+
+    pub(super) fn call(_: Call, _: Option<usize>) {}
+    pub(super) fn failed(_: Option<usize>, _: bool) {}
+    pub(super) fn timestamp() {}
+    pub(super) fn pad_reading(_: usize, _: u64, _: u64, _: u64, _: bool) {}
+    pub(super) fn poll_begins() {}
+    pub(super) fn poll_host(_: Duration, _: Duration) {}
+    pub(super) fn polled() {}
+    pub(super) fn get_state(_: Duration, _: bool) {}
+    pub(super) fn set_state(_: Duration) {}
+    pub(super) fn rumble(_: Duration) {}
+    pub(super) fn changed(_: usize, _: u64, _: u64, _: &PadState) {}
+    pub(super) fn presented() {}
+    pub(super) fn report() {}
+}
 
 /// Whether a PlayStation pad (DualSense, DualSense Edge, or DualShock 4) is connected over HID.
 pub fn playstation_pad_present() -> bool {

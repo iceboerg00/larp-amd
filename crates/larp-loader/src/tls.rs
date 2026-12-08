@@ -89,10 +89,20 @@ pub(crate) unsafe fn redirect(base: usize, info: &ImageInfo) -> Result<usize> {
 /// Rewrites each `mov r64, gs:[0x58]` in `code` (at address `at`) as
 /// `call thunks[r]; nop4`. `thunks` must be within 2 GiB of `code`.
 fn patch(code: &mut [u8], at: usize, thunks: usize) -> usize {
+    /// The five bytes behind `mov r64, gs:[0x58]`'s `8B ModRM`
+    /// (`25 58 00 00 00`).
+    const TAIL: [u8; 5] = [0x25, 0x58, 0, 0, 0];
     let mut count = 0;
     let mut i = 0;
     while i + LOAD_LEN <= code.len() {
-        let c = &code[i..i + LOAD_LEN];
+        // The tail is distinctive, so a memmem search replaces the walk that
+        // read every byte of tens of MB of code. Every candidate starting at
+        // or after `i` has its tail at or after `i + 4`.
+        let Some(found) = memchr::memmem::find(&code[i + 4..], &TAIL) else {
+            break;
+        };
+        let start = i + found;
+        let c = &code[start..start + LOAD_LEN];
         let rex = c[1];
         let reg = usize::from((c[3] >> 3) & 7) | if rex & 4 != 0 { 8 } else { 0 };
         // shortcut: a byte match, not a decode. In the title all
@@ -102,17 +112,19 @@ fn patch(code: &mut [u8], at: usize, thunks: usize) -> usize {
             && (rex == 0x48 || rex == 0x4C)
             && c[2] == 0x8B
             && c[3] & 0xC7 == 0x04
-            && c[4..] == [0x25, 0x58, 0, 0, 0]
+            && c[4..] == TAIL
             && reg != 4
         {
-            let rel = (thunks + reg * THUNK_SIZE) as i64 - (at + i + 5) as i64;
-            code[i] = 0xE8;
-            code[i + 1..i + 5].copy_from_slice(&(rel as i32).to_le_bytes());
-            code[i + 5..i + 9].copy_from_slice(&[0x0F, 0x1F, 0x40, 0x00]);
+            let rel = (thunks + reg * THUNK_SIZE) as i64 - (at + start + 5) as i64;
+            code[start] = 0xE8;
+            code[start + 1..start + 5].copy_from_slice(&(rel as i32).to_le_bytes());
+            code[start + 5..start + 9].copy_from_slice(&[0x0F, 0x1F, 0x40, 0x00]);
             count += 1;
-            i += LOAD_LEN;
+            i = start + LOAD_LEN;
         } else {
-            i += 1;
+            // One byte on, as the byte scan did: a valid instruction may
+            // start inside a rejected candidate's window.
+            i = start + 1;
         }
     }
     count

@@ -12,6 +12,10 @@ pub enum PrepareError {
     Patch(&'static str),
 }
 
+/// Bumped whenever `prepare` changes the bytes it yields, so a cached copy
+/// from an older build is not reused under the same name.
+const PATCH_VERSION: u32 = 1;
+
 /// A patched copy of an image plus everything we need from the original.
 #[derive(Debug, Clone)]
 pub struct PreparedImage {
@@ -25,9 +29,16 @@ pub struct PreparedImage {
 }
 
 impl PreparedImage {
-    /// File name for the patched copy, unique per original build.
+    /// File name for the patched copy, unique per original build and patch
+    /// version.
     pub fn file_name(&self) -> String {
-        format!("larp-image-{}.dll", &self.original_hash.to_hex()[..16])
+        // Bump `PATCH_VERSION` whenever `prepare` changes the bytes it
+        // yields: the cache trusts the name and length instead of reading
+        // the 100+ MB payload back.
+        format!(
+            "larp-image-{}-v{PATCH_VERSION}.dll",
+            &self.original_hash.to_hex()[..16]
+        )
     }
 }
 
@@ -41,9 +52,13 @@ impl PreparedImage {
 ///   the image, but callbacks only run when we call them (after binding);
 ///   its base relocation is made a no-op so the 0 survives a rebase;
 /// * `FORCE_INTEGRITY` cleared, checksum zeroed: the copy is unsigned.
-pub fn prepare(original: &[u8]) -> Result<PreparedImage, PrepareError> {
-    let info = ImageInfo::parse(original)?;
-    let mut bytes = original.to_vec();
+pub fn prepare(original: Vec<u8>) -> Result<PreparedImage, PrepareError> {
+    let info = ImageInfo::parse(&original)?;
+    let original_hash = blake3::hash(&original);
+    // The patched bytes replace the original in place: every caller owns the
+    // read buffer and drops it right after this, so a copy would only double
+    // the peak footprint of a title image.
+    let mut bytes = original;
 
     let fh = layout::file_header_offset(&bytes).ok_or(PrepareError::Patch("no file header"))?;
     let opt =
@@ -109,7 +124,7 @@ pub fn prepare(original: &[u8]) -> Result<PreparedImage, PrepareError> {
     Ok(PreparedImage {
         info,
         bytes,
-        original_hash: blake3::hash(original),
+        original_hash,
     })
 }
 
