@@ -188,11 +188,15 @@ pub fn run() -> Result<()> {
     ));
     let mut add_file = |zip_name: String, path: &Path| add_text_file(&mut entries, zip_name, path);
 
-    // 1. logs\*.log beside larp
-    for dir in [root.join("logs"), bin_dir.join("logs")] {
+    // 1. Logs beside larp, including stderr left by an interrupted launcher.
+    for (dir, stderr_name) in [
+        (root.join("logs"), "logs/play.log.err"),
+        (bin_dir.join("logs"), "bin/logs/play.log.err"),
+    ] {
         if is_report_directory(&dir)
             && let Ok(rd) = fs::read_dir(&dir)
         {
+            add_file(stderr_name.to_owned(), &dir.join("play.log.err"));
             for ent in rd.flatten() {
                 let p = ent.path();
                 if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("log")) {
@@ -204,8 +208,8 @@ pub fn run() -> Result<()> {
         }
     }
 
-    // 2. options.ini & controls.ini
-    for name in ["options.ini", "controls.ini"] {
+    // 2. Runtime options and both supported binding files.
+    for name in ["options.ini", "controls.ini", "bindings.ini"] {
         let p = root.join(name);
         add_file(name.to_owned(), &p);
     }
