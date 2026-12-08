@@ -196,32 +196,62 @@ unsafe fn hud_comp_visible(base: usize, entries: u64, count: usize, hash: u32) -
         match entry_hash.cmp(&hash) {
             std::cmp::Ordering::Less => lo = mid + 1,
             std::cmp::Ordering::Greater => hi = mid,
-            std::cmp::Ordering::Equal => {
-                // SAFETY: each pointer is checked before it is read through.
-                unsafe {
-                    let comp = ((entry + 8) as *const u64).read_unaligned();
-                    if !ptr_ok(comp) {
-                        return false;
-                    }
-                    let vtbl = (comp as *const u64).read_unaligned();
-                    if !ptr_ok(vtbl)
-                        || ((vtbl + 0x28) as *const u64).read_unaligned()
-                            != (base + HUD_STD_STATE_VFN) as u64
-                    {
-                        return false;
-                    }
-                    if ((comp + 0x3a) as *const u8).read() != 2
-                        || ((comp + 0x38) as *const u16).read_unaligned() != 0
-                    {
-                        return false;
-                    }
-                    let vis = ((comp + 0x34) as *const u32).read_unaligned();
-                    return (vis & 2) != 0 || (vis & 1) == 0;
-                }
-            }
+            // SAFETY: the caller's table.
+            std::cmp::Ordering::Equal => return unsafe { entry_visible(base, entry) },
         }
     }
     false
+}
+
+/// Whether the HUD table's entry at `entry` (hash, component) is shown.
+unsafe fn entry_visible(base: usize, entry: u64) -> bool {
+    // SAFETY: each pointer is checked before it is read through.
+    unsafe {
+        let comp = ((entry + 8) as *const u64).read_unaligned();
+        if !ptr_ok(comp) {
+            return false;
+        }
+        let vtbl = (comp as *const u64).read_unaligned();
+        if !ptr_ok(vtbl)
+            || ((vtbl + 0x28) as *const u64).read_unaligned() != (base + HUD_STD_STATE_VFN) as u64
+        {
+            return false;
+        }
+        if ((comp + 0x3a) as *const u8).read() != 2 || ((comp + 0x38) as *const u16).read_unaligned() != 0 {
+            return false;
+        }
+        let vis = ((comp + 0x34) as *const u32).read_unaligned();
+        (vis & 2) != 0 || (vis & 1) == 0
+    }
+}
+
+/// `LARP_HUD_TRACE=1`: logs the hashes of the HUD components shown, each time the set
+/// changes (to find the phone's, the map's, ... for the PC layout's contexts: open
+/// one, see which hash comes and goes). Called from the input poll.
+pub fn trace_hud() {
+    use std::sync::{LazyLock, Mutex};
+    static ON: LazyLock<bool> = LazyLock::new(|| std::env::var_os("LARP_HUD_TRACE").is_some_and(|v| v == "1"));
+    static LAST: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+    let base = READ_BASE.load(Ordering::Acquire);
+    if !*ON || base == 0 {
+        return;
+    }
+    // SAFETY: `READ_BASE` is set only for the known build; the table is checked.
+    let shown: Vec<u32> = unsafe {
+        let Some((entries, count)) = hud_table(base) else { return };
+        (0..count)
+            .map(|i| entries + (i * 16) as u64)
+            .filter(|&e| entry_visible(base, e))
+            .map(|e| (e as *const u32).read_unaligned())
+            .collect()
+    };
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if *last != shown {
+        let came: Vec<_> = shown.iter().filter(|h| !last.contains(h)).map(|h| format!("{h:#010x}")).collect();
+        let went: Vec<_> = last.iter().filter(|h| !shown.contains(h)).map(|h| format!("{h:#010x}")).collect();
+        tracing::info!(?came, ?went, shown = shown.len(), "hud trace: shown components changed");
+        *last = shown;
+    }
 }
 
 /// The HUD table, when it is there: `(entries, count)`.

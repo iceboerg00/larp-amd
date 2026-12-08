@@ -41,6 +41,7 @@ use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
 use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
+use super::pclayout::{self, Context};
 use super::{
     A, B, DOWN, KeyState, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT, RIGHT_SHOULDER,
     RIGHT_STICK, UP, VIEW, X, Y,
@@ -76,6 +77,16 @@ static ON: LazyLock<std::sync::atomic::AtomicBool> =
 static NATIVE_MOUSE_ALLOWED: LazyLock<bool> = LazyLock::new(|| !var_is("LARP_NATIVE_MOUSE", "0"));
 static MOUSE_INVERT_Y: LazyLock<bool> = LazyLock::new(|| var_is("LARP_MOUSE_INVERT_Y", "1"));
 static BINDINGS_ONLY: LazyLock<bool> = LazyLock::new(|| var_is("LARP_BINDINGS_ONLY", "1"));
+/// `LARP_MNK_LAYOUT=pc`: the keys by what is on the screen (`super::pclayout`), in place of
+/// Darner's table and `bindings.ini`.
+static PC_LAYOUT: LazyLock<bool> = LazyLock::new(|| {
+    let on = std::env::var("LARP_MNK_LAYOUT").is_ok_and(|v| v.trim().eq_ignore_ascii_case("pc"));
+    if on {
+        tracing::info!("mouse and keyboard: PC layout (LARP_MNK_LAYOUT=pc), bindings.ini not used");
+    }
+    on
+});
+static PC_LATCH: LazyLock<Mutex<pclayout::Latch>> = LazyLock::new(Default::default);
 static MOUSE_SENS_BITS: LazyLock<AtomicU32> = LazyLock::new(|| {
     let sens = var_f32("LARP_MOUSE_SENS")
         .unwrap_or(DEFAULT_MOUSE_SENS)
@@ -436,6 +447,9 @@ static BINDINGS: LazyLock<Bindings> = LazyLock::new(|| {
 /// is off. The right stick is the mouse, so a look way without a key has none.
 /// Ported from Darner (`mnk::prompt_keys`).
 pub fn prompt_keys() -> Option<Vec<(PadControl, Vec<u8>)>> {
+    if *PC_LAYOUT {
+        return enabled().then(pclayout::prompt_keys);
+    }
     enabled().then(|| bound_controls(&BINDINGS))
 }
 
@@ -692,7 +706,20 @@ pub(crate) fn on_raw_input(lparam: isize) {
     if (mouse.usFlags & MOUSE_MOVE_ABSOLUTE) == 0 {
         RAW_DX.fetch_add(mouse.lLastX, Ordering::Relaxed);
         RAW_DY.fetch_add(mouse.lLastY, Ordering::Relaxed);
+        MOTION.fetch_add(mouse.lLastX.unsigned_abs() + mouse.lLastY.unsigned_abs(), Ordering::Relaxed);
     }
+}
+
+/// The mouse's motion in counts since [`take_mouse_activity`] last asked.
+static MOTION: AtomicU32 = AtomicU32::new(0);
+/// Counts of motion within one poll that mean the player moved the mouse, not a jitter.
+const MOTION_USED: u32 = 12;
+
+/// Whether the mouse was used since the last call: a button held, or moved more
+/// than a jitter (for the prompts that follow the device used last).
+pub(crate) fn take_mouse_activity() -> bool {
+    let moved = MOTION.swap(0, Ordering::Relaxed) >= MOTION_USED;
+    moved || (enabled() && LATCHED.load(Ordering::Relaxed) != 0)
 }
 
 /// Keeps the cursor inside the window's client area (1 px in).
@@ -877,7 +904,17 @@ pub(super) fn pad(keys: &[KeyState]) -> PadState {
     let in_menu = mousehook::is_menu_or_paused() || crate::settings::is_open();
     apply_capture(USER_WANTS.load(Ordering::Relaxed) && focused() && !in_menu);
     let seat = mousehook::vehicle_seat();
-    let k = stand_in_pad(keys, seat);
+    mousehook::trace_hud();
+    let k = if *PC_LAYOUT {
+        let context = match seat {
+            _ if in_menu => Context::Menu,
+            VehicleSeat::Driver => Context::Driving,
+            _ => Context::OnFoot,
+        };
+        pclayout::pad(keys, context, &mut lock(&PC_LATCH))
+    } else {
+        stand_in_pad(keys, seat)
+    };
     let m = mouse_pad(seat);
     let further = |a: f32, b: f32| if b.abs() > a.abs() { b } else { a };
     PadState {
