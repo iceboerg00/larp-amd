@@ -1388,6 +1388,7 @@ fn progress() {
                     batch_from = done.load(Ordering::Relaxed);
                     if shown.take().is_some() {
                         crate::overlay::hide_top();
+                        crate::activity::shaders(None);
                     }
                     continue;
                 }
@@ -1397,6 +1398,7 @@ fn progress() {
             if (hold || of >= SHOWN_FROM) && shown != Some((made, of)) {
                 shown = Some((made, of));
                 crate::overlay::show_at_top(progress_panel(made, of));
+                crate::activity::shaders(Some((made, of)));
             }
         }
     });
