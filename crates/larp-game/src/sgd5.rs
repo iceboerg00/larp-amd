@@ -121,3 +121,86 @@ fn name_before(file: &[u8], nul: usize) -> Option<&str> {
         .find(|&l| usize::from(file[l]) == nul - l)
         .and_then(|l| std::str::from_utf8(&file[l + 1..nul]).ok())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn deflate_raw(input: &[u8]) -> Vec<u8> {
+        let config = zlib_rs::DeflateConfig {
+            window_bits: -15,
+            ..Default::default()
+        };
+        let mut out = vec![0u8; input.len() + 64];
+        let (written, err) = zlib_rs::compress_slice(&mut out, input, config);
+        assert_eq!(err, zlib_rs::ReturnCode::Ok);
+        written.to_vec()
+    }
+
+    fn make_record(name: &str, kind: u8, payload: &[u8]) -> Vec<u8> {
+        let packed = deflate_raw(payload);
+        let n = (12 + packed.len()) as u32;
+        let mut buf = Vec::new();
+        buf.push((name.len() + 1) as u8);
+        buf.extend_from_slice(name.as_bytes());
+        buf.push(0);
+        buf.push(kind);
+        buf.extend_from_slice(&n.to_le_bytes());
+        buf.extend_from_slice(&MARKER);
+        buf.extend_from_slice(&n.to_le_bytes());
+        buf.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        buf.extend_from_slice(&packed);
+        buf
+    }
+
+    #[test]
+    fn finds_and_unpacks_short_and_long_named_records() {
+        let mut file = b"SGD5\0\0\0\0".to_vec();
+        let short_name = "PS_short_1234";
+        // >= 32 characters so the length byte is itself printable ASCII.
+        let long_name = "CS_very_long_shader_record_name_exceeding_32_bytes_Wrapped";
+        file.extend(make_record(short_name, 0x32, b"hello shader container"));
+        file.extend(make_record(long_name, 0x3c, &vec![0xAB; 8192]));
+        file.extend(make_record("VS_empty", 0x41, b""));
+
+        assert!(is_sgd5(&file));
+        let found: Vec<_> = records(&file).collect();
+        assert_eq!(found.len(), 3);
+
+        assert_eq!(found[0].name, Some(short_name));
+        assert_eq!(found[0].kind, 0x32);
+        assert_eq!(found[0].unpack().as_deref(), Some(b"hello shader container".as_slice()));
+
+        assert_eq!(found[1].name, Some(long_name));
+        assert_eq!(found[1].kind, 0x3c);
+        assert_eq!(found[1].unpack(), Some(vec![0xAB; 8192]));
+
+        assert_eq!(found[2].name, Some("VS_empty"));
+        assert_eq!(found[2].kind, 0x41);
+        assert_eq!(found[2].unpack().as_deref(), Some(b"".as_slice()));
+    }
+
+    #[test]
+    fn rejects_corrupt_mismatched_and_oversized_records() {
+        assert!(!is_sgd5(b"not an sgd5 archive"));
+
+        // Mismatched length fields around the marker.
+        let mut bad_len = make_record("PS_bad", 0x32, b"payload");
+        let marker_pos = memchr::memmem::find(&bad_len, &MARKER).unwrap();
+        bad_len[marker_pos + 4] ^= 1;
+        assert_eq!(records(&bad_len).count(), 0);
+
+        // Unpacked size above MAX_UNPACKED.
+        let mut huge = make_record("PS_huge", 0x32, b"payload");
+        let marker_pos = memchr::memmem::find(&huge, &MARKER).unwrap();
+        huge[marker_pos + 8..marker_pos + 12]
+            .copy_from_slice(&((MAX_UNPACKED as u32) + 1).to_le_bytes());
+        assert_eq!(records(&huge).count(), 0);
+
+        // Corrupt deflate payload fails to unpack cleanly.
+        let mut corrupt = make_record("PS_corrupt", 0x32, b"some real bytes here");
+        *corrupt.last_mut().unwrap() ^= 0xFF;
+        let rec = records(&corrupt).next().unwrap();
+        assert_eq!(rec.unpack(), None);
+    }
+}

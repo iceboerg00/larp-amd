@@ -400,3 +400,147 @@ fn va_to_rva(va: u64, image_base: u64) -> Result<u32, PeError> {
         .and_then(|rva| u32::try_from(rva).ok())
         .ok_or_else(|| PeError::Malformed(format!("VA 0x{va:x} is outside the image")))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout;
+
+    /// Builds a minimal valid PE32+ AMD64 image with one `.text` section
+    /// (and optional TLS callbacks in `.rdata`).
+    fn build_minimal_pe64(machine: u16, characteristics: u16, tls_callbacks: &[u32]) -> Vec<u8> {
+        let pe_off: usize = 0x80;
+        let opt_off = pe_off + layout::NT_SIGNATURE_SIZE + layout::FILE_HEADER_SIZE;
+        let opt_size: usize = 0xF0; // 112 + 16 * 8
+        let sec_off = opt_off + opt_size;
+        let num_sections: u16 = if tls_callbacks.is_empty() { 1 } else { 2 };
+        let image_base: u64 = 0x0000_0001_4000_0000;
+        let size_of_image: u32 = if tls_callbacks.is_empty() { 0x2000 } else { 0x3000 };
+        let file_len: usize = if tls_callbacks.is_empty() { 0x400 } else { 0x600 };
+
+        let mut buf = vec![0u8; file_len];
+        // DOS header
+        buf[0..2].copy_from_slice(b"MZ");
+        buf[layout::DOS_E_LFANEW..layout::DOS_E_LFANEW + 4]
+            .copy_from_slice(&(pe_off as u32).to_le_bytes());
+        // PE\0\0 signature
+        buf[pe_off..pe_off + 4].copy_from_slice(b"PE\0\0");
+        // COFF file header
+        let fh = pe_off + 4;
+        buf[fh..fh + 2].copy_from_slice(&machine.to_le_bytes());
+        buf[fh + 2..fh + 4].copy_from_slice(&num_sections.to_le_bytes());
+        buf[fh + 4..fh + 8].copy_from_slice(&0x6500_0000u32.to_le_bytes()); // timestamp
+        buf[fh + 16..fh + 18].copy_from_slice(&(opt_size as u16).to_le_bytes());
+        buf[fh + 18..fh + 20].copy_from_slice(&characteristics.to_le_bytes());
+
+        // Optional header (PE32+)
+        buf[opt_off..opt_off + 2].copy_from_slice(&0x020Bu16.to_le_bytes()); // PE32+ magic
+        buf[opt_off + 16..opt_off + 20].copy_from_slice(&0x1000u32.to_le_bytes()); // entry RVA
+        buf[opt_off + 24..opt_off + 32].copy_from_slice(&image_base.to_le_bytes());
+        buf[opt_off + 32..opt_off + 36].copy_from_slice(&0x1000u32.to_le_bytes()); // SectionAlignment
+        buf[opt_off + 36..opt_off + 40].copy_from_slice(&0x200u32.to_le_bytes()); // FileAlignment
+        buf[opt_off + 56..opt_off + 60].copy_from_slice(&size_of_image.to_le_bytes());
+        buf[opt_off + 60..opt_off + 64].copy_from_slice(&0x200u32.to_le_bytes()); // SizeOfHeaders
+        buf[opt_off + 68..opt_off + 70]
+            .copy_from_slice(&layout::subsystem::XBOX.to_le_bytes());
+        buf[opt_off + 70..opt_off + 72]
+            .copy_from_slice(&layout::dll_flags::DYNAMIC_BASE.to_le_bytes());
+        buf[opt_off + 108..opt_off + 112].copy_from_slice(&16u32.to_le_bytes()); // NumberOfRvaAndSizes
+
+        // Section 0: .text (RVA 0x1000, virtual_size 0x100, raw offset 0x200, raw size 0x200)
+        buf[sec_off..sec_off + 5].copy_from_slice(b".text");
+        buf[sec_off + 8..sec_off + 12].copy_from_slice(&0x100u32.to_le_bytes());
+        buf[sec_off + 12..sec_off + 16].copy_from_slice(&0x1000u32.to_le_bytes());
+        buf[sec_off + 16..sec_off + 20].copy_from_slice(&0x200u32.to_le_bytes());
+        buf[sec_off + 20..sec_off + 24].copy_from_slice(&0x200u32.to_le_bytes());
+        buf[sec_off + 36..sec_off + 40].copy_from_slice(&0x6000_0020u32.to_le_bytes());
+
+        if !tls_callbacks.is_empty() {
+            // TLS directory at RVA 0x2000 (file 0x400), callback array at RVA 0x2040 (file 0x440).
+            let dd_tls = opt_off + layout::OPT_DATA_DIRECTORY + 9 * layout::DATA_DIRECTORY_SIZE;
+            buf[dd_tls..dd_tls + 4].copy_from_slice(&0x2000u32.to_le_bytes());
+            buf[dd_tls + 4..dd_tls + 8].copy_from_slice(&40u32.to_le_bytes());
+
+            let s1 = sec_off + 40;
+            buf[s1..s1 + 6].copy_from_slice(b".rdata");
+            buf[s1 + 8..s1 + 12].copy_from_slice(&0x200u32.to_le_bytes());
+            buf[s1 + 12..s1 + 16].copy_from_slice(&0x2000u32.to_le_bytes());
+            buf[s1 + 16..s1 + 20].copy_from_slice(&0x200u32.to_le_bytes());
+            buf[s1 + 20..s1 + 24].copy_from_slice(&0x400u32.to_le_bytes());
+            buf[s1 + 36..s1 + 40].copy_from_slice(&0x4000_0040u32.to_le_bytes());
+
+            let cb_va = image_base + 0x2040;
+            buf[0x400 + layout::TLS64_ADDRESS_OF_CALLBACKS
+                ..0x400 + layout::TLS64_ADDRESS_OF_CALLBACKS + 8]
+                .copy_from_slice(&cb_va.to_le_bytes());
+            for (i, &rva) in tls_callbacks.iter().enumerate() {
+                let va = image_base + u64::from(rva);
+                buf[0x440 + i * 8..0x440 + (i + 1) * 8].copy_from_slice(&va.to_le_bytes());
+            }
+        }
+        buf
+    }
+
+    #[test]
+    fn parses_minimal_pe64_and_tls_callbacks() {
+        let data = build_minimal_pe64(MACHINE_AMD64, layout::file_flags::DLL, &[0x1010, 0x1040]);
+        let info = ImageInfo::parse(&data).unwrap();
+
+        assert_eq!(info.machine, MACHINE_AMD64);
+        assert!(info.is_dll());
+        assert_eq!(info.subsystem_name(), "xbox");
+        assert_eq!(info.entry_rva, 0x1000);
+        assert_eq!(info.sections.len(), 2);
+        assert_eq!(info.sections[0].name, ".text");
+        let tls = info.tls.as_ref().unwrap();
+        assert_eq!(tls.directory_rva, 0x2000);
+        assert_eq!(tls.callback_rvas, vec![0x1010, 0x1040]);
+
+        // Layout helpers agree with our constructed offsets.
+        assert_eq!(layout::file_header_offset(&data), Some(0x84));
+        assert_eq!(layout::optional_header_offset(&data), Some(0x98));
+        assert_eq!(layout::data_directory_offset(&data, 9), Some(0x98 + 112 + 9 * 8));
+        assert_eq!(layout::data_directory_offset(&data, 16), None);
+    }
+
+    #[test]
+    fn rejects_non_pe_and_non_amd64_images() {
+        assert!(ImageInfo::parse(b"not a pe file").is_err());
+        let arm64 = build_minimal_pe64(0xAA64, 0, &[]);
+        assert!(matches!(ImageInfo::parse(&arm64), Err(PeError::Unsupported(_))));
+    }
+
+    #[test]
+    fn rva_to_file_offset_respects_virtual_size_and_overflow() {
+        let data = build_minimal_pe64(MACHINE_AMD64, 0, &[]);
+        let mut info = ImageInfo::parse(&data).unwrap();
+
+        // .text has RVA 0x1000, virtual_size 0x100, file_offset 0x200, file_size 0x200.
+        assert_eq!(info.rva_to_file_offset(0x1000), Some(0x200));
+        assert_eq!(info.rva_to_file_offset(0x10FF), Some(0x2FF));
+        // Raw padding beyond virtual_size is not mapped.
+        assert_eq!(info.rva_to_file_offset(0x1100), None);
+        assert_eq!(info.rva_to_file_offset(0x0FFF), None);
+
+        // virtual_size == 0 falls back to file_size; overflowing file_offset returns None.
+        info.sections[0].virtual_size = 0;
+        assert_eq!(info.rva_to_file_offset(0x1150), Some(0x350));
+        info.sections[0].file_offset = u32::MAX - 4;
+        assert_eq!(info.rva_to_file_offset(0x1010), None);
+    }
+
+    #[test]
+    fn codeview_symbol_key_uses_windows_guid_byte_order() {
+        let cv = CodeViewInfo {
+            pdb_path: "title.pdb".into(),
+            guid: [
+                0x78, 0x56, 0x34, 0x12, // d1 LE -> 12345678
+                0xBC, 0x9A, // d2 LE -> 9ABC
+                0xF0, 0xDE, // d3 LE -> DEF0
+                0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88,
+            ],
+            age: 0xA,
+        };
+        assert_eq!(cv.symbol_key(), "123456789ABCDEF01122334455667788A");
+    }
+}
