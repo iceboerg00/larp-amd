@@ -85,9 +85,12 @@ fn resolve(path: &Path) -> Result<PathBuf, PolicyError> {
                 }
                 return Ok(normalize(&out));
             }
-            Err(source) => match (existing.parent(), existing.file_name()) {
-                (Some(parent), Some(name)) => {
-                    rest.push(name.to_os_string());
+            Err(source) => match (existing.parent(), existing.components().next_back()) {
+                (Some(parent), Some(comp @ (Component::Normal(_) | Component::ParentDir))) => {
+                    rest.push(comp.as_os_str().to_os_string());
+                    existing = parent;
+                }
+                (Some(parent), Some(Component::CurDir)) => {
                     existing = parent;
                 }
                 _ => {
@@ -114,4 +117,70 @@ fn normalize(path: &Path) -> PathBuf {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn unique_temp_dir(label: &str) -> PathBuf {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "larp-policy-test-{label}-{}-{n}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn refuses_paths_inside_compiled_repo() {
+        let root = compiled_workspace_root();
+        assert!(matches!(
+            ensure_outside_repo(&root),
+            Err(PolicyError::InsideRepo { .. })
+        ));
+        assert!(matches!(
+            ensure_outside_repo(&root.join("nonexistent-cache").join("nested")),
+            Err(PolicyError::InsideRepo { .. })
+        ));
+    }
+
+    #[test]
+    fn refuses_paths_under_other_repo_marker() {
+        let dir = unique_temp_dir("marker");
+        std::fs::write(dir.join(ROOT_MARKER), b"").unwrap();
+
+        assert!(matches!(
+            ensure_outside_repo(&dir.join("sub").join("file")),
+            Err(PolicyError::InsideRepo { .. })
+        ));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn allows_paths_outside_repo_including_nonexistent_parent_segments() {
+        let dir = unique_temp_dir("outside");
+
+        assert!(ensure_outside_repo(&dir).is_ok());
+        assert!(ensure_outside_repo(&dir.join("cache").join("shaders")).is_ok());
+        // Non-existent intermediate directory followed by `..` must still resolve.
+        assert!(ensure_outside_repo(&dir.join("does-not-exist").join("..").join("cache")).is_ok());
+        assert!(ensure_outside_repo(&dir.join("does-not-exist").join("..")).is_ok());
+        assert!(ensure_outside_repo(&dir.join(".").join("does-not-exist").join(".")).is_ok());
+
+        // Escaping through a non-existent directory back into a repo must still be caught.
+        let fake_repo = dir.join("clone");
+        std::fs::create_dir_all(&fake_repo).unwrap();
+        std::fs::write(fake_repo.join(ROOT_MARKER), b"").unwrap();
+        assert!(matches!(
+            ensure_outside_repo(&dir.join("missing").join("..").join("clone").join("out")),
+            Err(PolicyError::InsideRepo { .. })
+        ));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
