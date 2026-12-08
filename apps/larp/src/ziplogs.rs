@@ -1,8 +1,8 @@
 //! `larp zip-logs`: bundles the latest logs and settings into a single `.zip`
 //! with the Windows username stripped out for safe bug reporting.
 
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs::{self, OpenOptions};
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -67,8 +67,7 @@ fn add_text_file(entries: &mut Vec<(String, Vec<u8>)>, zip_name: String, path: &
     }
 }
 
-fn write_zip(dest: &Path, entries: &[(String, Vec<u8>)]) -> Result<()> {
-    let mut f = File::create(dest).with_context(|| format!("creating {}", dest.display()))?;
+fn write_zip(mut f: impl Write, entries: &[(String, Vec<u8>)]) -> Result<()> {
     let mut central = Vec::new();
     let mut offset = 0u32;
 
@@ -135,6 +134,26 @@ fn write_zip(dest: &Path, entries: &[(String, Vec<u8>)]) -> Result<()> {
     Ok(())
 }
 
+fn write_report(out_dir: &Path, stamp: u64, entries: &[(String, Vec<u8>)]) -> Result<PathBuf> {
+    let mut suffix = 0u64;
+    loop {
+        let name = if suffix == 0 {
+            format!("larp-logs-{stamp}.zip")
+        } else {
+            format!("larp-logs-{stamp}-{suffix}.zip")
+        };
+        let path = out_dir.join(name);
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => {
+                write_zip(file, entries).with_context(|| format!("writing {}", path.display()))?;
+                return Ok(path);
+            }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => suffix += 1,
+            Err(error) => return Err(error).with_context(|| format!("creating {}", path.display())),
+        }
+    }
+}
+
 pub fn run() -> Result<()> {
     let exe = std::env::current_exe().context("locating larp.exe")?;
     let bin_dir = exe.parent().unwrap_or_else(|| Path::new("."));
@@ -198,8 +217,7 @@ pub fn run() -> Result<()> {
     } else {
         root.to_path_buf()
     };
-    let zip_path = out_dir.join(format!("larp-logs-{stamp}.zip"));
-    write_zip(&zip_path, &entries)?;
+    let zip_path = write_report(&out_dir, stamp, &entries)?;
 
     for (name, _) in &entries {
         println!("in the zip: {name}");
@@ -210,6 +228,36 @@ pub fn run() -> Result<()> {
     let kb = fs::metadata(&zip_path).map_or(0, |m| m.len()).div_ceil(1024);
     println!("Logs zipped ({kb} KB, Windows username stripped): {}", zip_path.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::{SystemTime, UNIX_EPOCH, fs, write_report};
+
+    #[test]
+    fn reports_with_the_same_timestamp_keep_both_archives() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("larp-reports-{}-{nonce}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let first = write_report(&dir, 42, &[("play.log".into(), b"first".to_vec())]).unwrap();
+        let first_bytes = fs::read(&first).unwrap();
+        let second = write_report(&dir, 42, &[("play.log".into(), b"second".to_vec())]).unwrap();
+        let saved_first = fs::read(&first).unwrap();
+        let saved_second = fs::read(&second).unwrap();
+        fs::remove_file(&first).unwrap();
+        if first != second {
+            fs::remove_file(&second).unwrap();
+        }
+        fs::remove_dir(&dir).unwrap();
+
+        assert_eq!(first, dir.join("larp-logs-42.zip"));
+        assert_eq!(second, dir.join("larp-logs-42-1.zip"));
+        assert_eq!(saved_first, first_bytes);
+        assert_ne!(saved_second, first_bytes);
+    }
 }
 
 #[cfg(test)]
