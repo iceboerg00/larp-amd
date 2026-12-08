@@ -1619,6 +1619,12 @@ mod host {
                 .collect();
             down.extend(held);
         }
+        // The mouse wheel as `WheelUp` / `WheelDown` (`super::mnk::wheel_key`).
+        if let Some(vk) = super::mnk::wheel_key(focused()) {
+            if !down.contains(&vk) {
+                down.push(vk);
+            }
+        }
         down.into_iter()
             .map(|vk| KeyState {
                 // SAFETY: plain query.
