@@ -1,8 +1,8 @@
 //! `larp zip-logs`: bundles the latest logs and settings into a single `.zip`
 //! with the Windows username stripped out for safe bug reporting.
 
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs::{self, File, Metadata, OpenOptions};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -57,11 +57,50 @@ fn decode_text(bytes: &[u8]) -> String {
     }
 }
 
+fn is_report_entry(metadata: &Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return false;
+        }
+    }
+    !metadata.is_symlink()
+}
+
+fn is_report_directory(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir() && is_report_entry(&metadata))
+}
+
+fn read_report_file(path: &Path) -> Option<Vec<u8>> {
+    let metadata = fs::symlink_metadata(path).ok()?;
+    if !metadata.is_file() || !is_report_entry(&metadata) {
+        return None;
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let mut file = options.open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || !is_report_entry(&metadata) {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    Some(bytes)
+}
+
 /// Adds the file at `path`, decoded ([`decode_text`]) and redacted
 /// ([`sanitize_text`]), to `entries` as `zip_name`; a file that cannot be
 /// read is left out.
 fn add_text_file(entries: &mut Vec<(String, Vec<u8>)>, zip_name: String, path: &Path) {
-    if let Ok(bytes) = fs::read(path) {
+    if let Some(bytes) = read_report_file(path) {
         let clean = sanitize_text(&decode_text(&bytes));
         entries.push((zip_name, clean.into_bytes()));
     }
@@ -151,10 +190,12 @@ pub fn run() -> Result<()> {
 
     // 1. logs\*.log beside larp
     for dir in [root.join("logs"), bin_dir.join("logs")] {
-        if let Ok(rd) = fs::read_dir(&dir) {
+        if is_report_directory(&dir)
+            && let Ok(rd) = fs::read_dir(&dir)
+        {
             for ent in rd.flatten() {
                 let p = ent.path();
-                if p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("log")) {
+                if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("log")) {
                     if let Some(name) = p.file_name().map(|n| n.to_string_lossy().into_owned()) {
                         add_file(format!("logs/{name}"), &p);
                     }
@@ -166,25 +207,23 @@ pub fn run() -> Result<()> {
     // 2. options.ini & controls.ini
     for name in ["options.ini", "controls.ini"] {
         let p = root.join(name);
-        if p.is_file() {
-            add_file(name.to_owned(), &p);
-        }
+        add_file(name.to_owned(), &p);
     }
 
     // 3. data\*\crashes.log & settings.ini
     let data_dir = std::env::var_os("LARP_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("data"));
-    if let Ok(rd) = fs::read_dir(&data_dir) {
+    if is_report_directory(&data_dir)
+        && let Ok(rd) = fs::read_dir(&data_dir)
+    {
         for ent in rd.flatten() {
             let sub = ent.path();
-            if sub.is_dir() {
+            if is_report_directory(&sub) {
                 let title_id = sub.file_name().unwrap_or_default().to_string_lossy();
                 for fname in ["crashes.log", "settings.ini"] {
                     let p = sub.join(fname);
-                    if p.is_file() {
-                        add_file(format!("data/{title_id}/{fname}"), &p);
-                    }
+                    add_file(format!("data/{title_id}/{fname}"), &p);
                 }
             }
         }
@@ -193,7 +232,7 @@ pub fn run() -> Result<()> {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let out_dir = if root.join("logs").is_dir() {
+    let out_dir = if is_report_directory(&root.join("logs")) {
         root.join("logs")
     } else {
         root.to_path_buf()
