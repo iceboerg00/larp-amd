@@ -39,7 +39,7 @@ Laptops and PCs with a CPU's built-in graphics: in **Windows Settings → System
 
 Every setting says what it does under it. Options that do nothing on your card are hidden.
 
-**Frame generation:** Intel XeSS 2x by default, on every card. FSR 2x is one pick away and is then paced by AMD's own swap chain.
+**Frame generation:** off by default. The launcher's recommended settings pick Intel XeSS 2x on AMD and Intel cards with 12 GB or more and DLSS 2x on NVIDIA; FSR 2x is one pick away and is paced by larp itself (AMD's swap chain is a Problems-tab option).
 
 ---
 
@@ -66,10 +66,12 @@ Every setting says what it does under it. Options that do nothing on your card a
 Windows 10/11 x64, Rust (`rust-toolchain.toml` picks the version), Visual Studio 2022 C++ build tools and the Windows SDK (`dxc.exe`).
 
 ```powershell
-cargo build --release -p larp
+cargo build --release --locked -p larp
 ```
 
 Copy `target\release\larp.exe` into the `bin\` folder of a release package. Every `LARP_*` switch is listed in [docs/environment-variables.md](docs/environment-variables.md).
+
+For CPU profiles, `scripts/tracy-capture.ps1` builds the `tracy` profile, captures a run and writes a `.tracy` file; see [docs/performance-profiling.md](docs/performance-profiling.md). Before publishing a release, run the shader manifest check described there.
 
 ---
 
