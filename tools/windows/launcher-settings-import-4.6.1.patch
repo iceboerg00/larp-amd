@@ -1,0 +1,96 @@
+diff --git a/bin/launcher.ps1 b/bin/launcher.ps1
+index a46819e..5bafc75 100644
+--- a/bin/launcher.ps1
++++ b/bin/launcher.ps1
+@@ -324,6 +324,78 @@ function Export-SettingsZip([string]$zipPath) {
+         }
+     } finally { $zip.Dispose() }
+ }
++function Import-SettingsZipEntries($entries, [string]$installRoot, [string[]]$allowedFiles) {
++    $paths = @{}
++    foreach ($path in $allowedFiles) { $paths[$path] = $path }
++    $seen = @{}
++    $plans = [System.Collections.Generic.List[object]]::new()
++    try {
++        foreach ($entry in $entries) {
++            $name = $entry.FullName.Replace('/', '\')
++            if (-not $paths.ContainsKey($name)) { continue }
++            if ($seen.ContainsKey($name)) { throw "Duplicate settings entry: $name" }
++            $seen[$name] = $true
++            $target = Join-Path $installRoot $paths[$name]
++            [void][IO.Directory]::CreateDirectory((Split-Path -Parent $target))
++            $suffix = '.larp-import-' + [guid]::NewGuid().ToString('n')
++            $plan = [pscustomobject]@{
++                Target = $target
++                Pending = "$target$suffix.tmp"
++                Backup = "$target$suffix.bak"
++                Replaced = $false
++                Applied = $false
++                KeepBackup = $false
++            }
++            $plans.Add($plan)
++            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $plan.Pending, $false)
++        }
++
++        foreach ($plan in $plans) {
++            if ([IO.File]::Exists($plan.Target)) {
++                [IO.File]::Replace($plan.Pending, $plan.Target, $plan.Backup)
++                $plan.Replaced = $true
++            } else {
++                [IO.File]::Move($plan.Pending, $plan.Target)
++            }
++            $plan.Applied = $true
++        }
++    } catch {
++        $importError = $_
++        $rollbackErrors = @()
++        for ($i = $plans.Count - 1; $i -ge 0; $i--) {
++            $plan = $plans[$i]
++            if (-not $plan.Applied) {
++                $plan.KeepBackup = [IO.File]::Exists($plan.Backup)
++                continue
++            }
++            try {
++                if ($plan.Replaced) {
++                    if ([IO.File]::Exists($plan.Target)) {
++                        [IO.File]::Replace($plan.Backup, $plan.Target, [NullString]::Value)
++                    } else {
++                        [IO.File]::Move($plan.Backup, $plan.Target)
++                    }
++                } else {
++                    [IO.File]::Delete($plan.Target)
++                }
++            } catch {
++                $plan.KeepBackup = $plan.Replaced
++                $rollbackErrors += $plan.Target
++            }
++        }
++        if ($rollbackErrors.Count) {
++            throw "$($importError.Exception.Message) Rollback failed for $($rollbackErrors -join ', '). Use the settings backup ZIP to restore those files."
++        }
++        throw $importError
++    } finally {
++        foreach ($plan in $plans) {
++            try { [IO.File]::Delete($plan.Pending) } catch { }
++            if (-not $plan.KeepBackup) {
++                try { [IO.File]::Delete($plan.Backup) } catch { }
++            }
++        }
++    }
++}
+ $exportButton.Add_Click({
+     Save-Choices
+     $dlg = New-Object System.Windows.Forms.SaveFileDialog
+@@ -347,11 +419,7 @@ $importButton.Add_Click({
+             $answer = [System.Windows.Forms.MessageBox]::Show("Replace your settings with the $($known.Count) files of this zip?`nA copy of your current settings is kept next to launcher.cmd.", 'larp-amd', 'YesNo')
+             if ($answer -ne 'Yes') { return }
+             Export-SettingsZip (Join-Path $Root ('settings-before-import-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.zip'))
+-            foreach ($e in $known) {
+-                $to = Join-Path $Root $e.FullName.Replace('/', '\')
+-                New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null
+-                [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, $to, $true)
+-            }
++            Import-SettingsZipEntries $known $Root $settingsFiles
+         } finally { $zip.Dispose() }
+         [System.Windows.Forms.MessageBox]::Show('Settings imported. The launcher opens again with them.', 'larp-amd') | Out-Null
+         Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', ('"' + $PSCommandPath + '"') -WorkingDirectory $Root
