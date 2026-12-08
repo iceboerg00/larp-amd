@@ -1,5 +1,5 @@
 //! `larp zip-logs`: bundles the latest logs and settings into a single `.zip`
-//! with the Windows username stripped out for safe bug reporting.
+//! with Windows profile paths redacted for bug reporting.
 
 use std::fs::{self, File};
 use std::io::Write;
@@ -8,15 +8,56 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 
-fn sanitize_text(input: &str) -> String {
-    let mut out = input.to_owned();
-    if let Ok(user) = std::env::var("USERNAME") {
-        if user.len() >= 2 {
-            out = out.replace(&format!("C:\\Users\\{user}"), "C:\\Users\\<user>");
-            out = out.replace(&format!("c:\\users\\{user}"), "c:\\users\\<user>");
-            out = out.replace(&format!("C:/Users/{user}"), "C:/Users/<user>");
-        }
+fn is_path_separator(ch: char) -> bool {
+    matches!(ch, '\\' | '/')
+}
+
+/// Returns the suffix after a profile path, matching either Windows separator.
+fn after_profile_path<'a>(input: &'a str, profile: &str) -> Option<&'a str> {
+    if profile.is_empty() {
+        return None;
     }
+    let mut actual = input.chars();
+    for expected in profile.chars() {
+        let next = actual.next()?;
+        if next.eq_ignore_ascii_case(&expected)
+            || (is_path_separator(next) && is_path_separator(expected))
+            || (!next.is_ascii() || !expected.is_ascii())
+                && next.to_lowercase().eq(expected.to_lowercase())
+        {
+            continue;
+        }
+        return None;
+    }
+
+    let suffix = actual.as_str();
+    let at_boundary = suffix.chars().next().is_none_or(|ch| {
+        is_path_separator(ch) || ch.is_whitespace() || matches!(ch, '"' | '\'' | ')' | ']' | '}')
+    });
+    at_boundary.then_some(suffix)
+}
+
+fn sanitize_text(input: &str, profile: &str, fallback: &str) -> String {
+    let mut out = String::new();
+    let mut copied = 0;
+    for (colon, _) in input.match_indices(':') {
+        let Some(start) = colon.checked_sub(1) else {
+            continue;
+        };
+        if start < copied || !input.as_bytes()[start].is_ascii_alphabetic() {
+            continue;
+        }
+        let after_drive = &input[colon + 1..];
+        let Some(suffix) = after_profile_path(&input[start..], profile)
+            .or_else(|| after_profile_path(after_drive, fallback))
+        else {
+            continue;
+        };
+        out.push_str(&input[copied..start]);
+        out.push_str("<user-profile>");
+        copied = input.len() - suffix.len();
+    }
+    out.push_str(&input[copied..]);
     out
 }
 
@@ -60,9 +101,15 @@ fn decode_text(bytes: &[u8]) -> String {
 /// Adds the file at `path`, decoded ([`decode_text`]) and redacted
 /// ([`sanitize_text`]), to `entries` as `zip_name`; a file that cannot be
 /// read is left out.
-fn add_text_file(entries: &mut Vec<(String, Vec<u8>)>, zip_name: String, path: &Path) {
+fn add_text_file(
+    entries: &mut Vec<(String, Vec<u8>)>,
+    zip_name: String,
+    path: &Path,
+    profile: &str,
+    fallback: &str,
+) {
     if let Ok(bytes) = fs::read(path) {
-        let clean = sanitize_text(&decode_text(&bytes));
+        let clean = sanitize_text(&decode_text(&bytes), profile, fallback);
         entries.push((zip_name, clean.into_bytes()));
     }
 }
@@ -147,7 +194,17 @@ pub fn run() -> Result<()> {
         "version.txt".to_owned(),
         format!("larp {}\n", option_env!("LARP_VERSION").unwrap_or("source")).into_bytes(),
     ));
-    let mut add_file = |zip_name: String, path: &Path| add_text_file(&mut entries, zip_name, path);
+    let profile = std::env::var("USERPROFILE").unwrap_or_default();
+    let profile = profile.trim_end_matches(is_path_separator);
+    let user = std::env::var("USERNAME").unwrap_or_default();
+    let fallback = if user.is_empty() {
+        String::new()
+    } else {
+        format!(r"\Users\{user}")
+    };
+    let mut add_file = |zip_name: String, path: &Path| {
+        add_text_file(&mut entries, zip_name, path, profile, &fallback)
+    };
 
     // 1. logs\*.log beside larp
     for dir in [root.join("logs"), bin_dir.join("logs")] {
@@ -207,23 +264,26 @@ pub fn run() -> Result<()> {
     if entries.is_empty() {
         println!("No log files found yet.");
     }
-    let kb = fs::metadata(&zip_path).map_or(0, |m| m.len()).div_ceil(1024);
-    println!("Logs zipped ({kb} KB, Windows username stripped): {}", zip_path.display());
+    let kb = fs::metadata(&zip_path)
+        .map_or(0, |m| m.len())
+        .div_ceil(1024);
+    println!(
+        "Logs zipped ({kb} KB, Windows profile paths redacted): {}",
+        zip_path.display()
+    );
     Ok(())
 }
 
 #[cfg(test)]
 mod encoding_tests {
-    use super::{add_text_file, decode_text};
+    use super::{add_text_file, decode_text, sanitize_text};
 
     /// A play.log written as UTF-16 LE (with its byte order mark) goes into
     /// the zip, decoded, with the profile path in it redacted. It was left
     /// out before: `fs::read_to_string` refused it and nothing said so.
     #[test]
     fn a_utf16_play_log_is_included_and_redacted() {
-        let user = std::env::var("USERNAME").expect("USERNAME, which the redaction reads");
-        assert!(user.len() >= 2, "a USERNAME the redaction acts on");
-        let text = format!(r"INFO mods: C:\Users\{user}\Larp\bin\larp.exe")
+        let text = r"INFO mods: C:\Users\Example\Larp\bin\larp.exe".to_owned()
             + "\r\nERROR device removed\r\n";
         let mut bytes = vec![0xFF, 0xFE];
         bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
@@ -232,15 +292,32 @@ mod encoding_tests {
         let path = dir.join("play.log");
         std::fs::write(&path, &bytes).expect("the log written");
         let mut entries = Vec::new();
-        add_text_file(&mut entries, "logs/play.log".to_owned(), &path);
+        add_text_file(
+            &mut entries,
+            "logs/play.log".to_owned(),
+            &path,
+            r"C:\Users\Example",
+            r"\Users\Example",
+        );
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(entries.len(), 1, "the log is in the zip");
         let got = String::from_utf8(entries[0].1.clone()).expect("UTF-8 in the zip");
         assert_eq!(
             got,
-            r"INFO mods: C:\Users\<user>\Larp\bin\larp.exe".to_owned()
+            r"INFO mods: <user-profile>\Larp\bin\larp.exe".to_owned()
                 + "\r\nERROR device removed\r\n"
         );
+    }
+
+    #[test]
+    fn redacts_windows_profile_paths_at_component_boundaries() {
+        let input = r#"Opened "d:/Profiles/ÉXAMPLE" and E:\uSeRs\X\play.log; kept E:\Users\X-other\play.log"#;
+        let result = sanitize_text(input, r"D:\Profiles\éxample", r"\Users\x");
+        assert_eq!(
+            result,
+            r#"Opened "<user-profile>" and <user-profile>\play.log; kept E:\Users\X-other\play.log"#
+        );
+        assert_eq!(sanitize_text(input, "", ""), input);
     }
 
     #[test]
