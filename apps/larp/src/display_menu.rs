@@ -247,6 +247,8 @@ static mut CUSTOM_TOGGLE_MAIN_VT: [usize; 10] = [0; 10];
 static mut CUSTOM_TOGGLE_INNER_VT: [usize; 2] = [0; 2];
 static mut CUSTOM_INT_MAIN_VT: [usize; 10] = [0; 10];
 static mut CUSTOM_INT_INNER_VT: [usize; 2] = [0; 2];
+static mut CUSTOM_SLIDER_MAIN_VT: [usize; 10] = [0; 10];
+static mut CUSTOM_SLIDER_INNER_VT: [usize; 2] = [0; 2];
 static mut CUSTOM_BIND_MAIN_VT: [usize; 10] = [0; 10];
 static mut CUSTOM_BIND_INNER_VT: [usize; 2] = [0; 2];
 
@@ -812,6 +814,19 @@ unsafe fn init_custom_vtables(base: usize, meta: &DisplayMenu) {
 
         CUSTOM_INT_INNER_VT[0] = src_i_inner.add(0).read();
         CUSTOM_INT_INNER_VT[1] = on_custom_stepper as *const () as usize;
+
+        // Sliders: the title's own slider class, with the stepper's callbacks.
+        let src_s_main = (base + meta.vt_slider_main) as *const usize;
+        let src_s_inner = (base + meta.vt_slider_inner) as *const usize;
+        for i in 0..10 {
+            CUSTOM_SLIDER_MAIN_VT[i] = src_s_main.add(i).read();
+        }
+        CUSTOM_SLIDER_MAIN_VT[7] = custom_noop_init as *const () as usize;
+        CUSTOM_SLIDER_MAIN_VT[8] = custom_always_visible as *const () as usize;
+        CUSTOM_SLIDER_MAIN_VT[9] = custom_sync_stepper as *const () as usize;
+        CUSTOM_SLIDER_INNER_VT[0] = src_s_inner.add(0).read();
+        CUSTOM_SLIDER_INNER_VT[1] = on_custom_stepper as *const () as usize;
+        SLIDER_TYPE.store(meta.slider_type_hash, Ordering::Relaxed);
     }
 }
 
@@ -955,7 +970,7 @@ unsafe fn find_slider_type(base: usize, meta: &DisplayMenu, tab: u32) -> Option<
         note(&text);
         kinds
             .iter()
-            .filter(|((rva, template), _, _)| *rva == meta.vt_int_main && *template != 0)
+            .filter(|((rva, template), _, _)| *rva == meta.vt_slider_main && *template == meta.slider_type_hash)
             .max_by_key(|(_, n, _)| *n)
             .map(|((_, template), _, _)| *template)
     }
@@ -1022,10 +1037,10 @@ unsafe fn build_item(base: usize, meta: &DisplayMenu, spec: &ItemSpec) -> Option
                 let cur = slider_value(larp_hle::settings::get_setting_choice(spec.key), default, max_v);
                 spec.last_label_state.store(cur as u64, Ordering::Release);
                 ((addr + 0x00) as *mut usize)
-                    .write(std::ptr::addr_of!(CUSTOM_INT_MAIN_VT) as usize);
+                    .write(std::ptr::addr_of!(CUSTOM_SLIDER_MAIN_VT) as usize);
                 ((addr + 0x34) as *mut u32).write(slider_type());
                 ((addr + 0x60) as *mut usize)
-                    .write(std::ptr::addr_of!(CUSTOM_INT_INNER_VT) as usize);
+                    .write(std::ptr::addr_of!(CUSTOM_SLIDER_INNER_VT) as usize);
                 ((addr + 0x68) as *mut i32).write(cur);
                 ((addr + 0x6C) as *mut i32).write(1);
                 ((addr + 0x70) as *mut i32).write(max_v);

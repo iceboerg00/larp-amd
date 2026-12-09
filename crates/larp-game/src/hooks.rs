@@ -1241,6 +1241,13 @@ pub struct DisplayMenu {
     /// Native integer stepper item main and inner vtables.
     pub vt_int_main: usize,
     pub vt_int_inner: usize,
+    /// The integer item class the title's own sliders and lists use (its pool, read in
+    /// game: every native slider of Camera, Controller and Display carries these).
+    pub vt_slider_main: usize,
+    pub vt_slider_inner: usize,
+    /// UI template hash (`+0x34`) of a native slider (on `vt_slider_main`; its lists
+    /// carry 0xE870_16BD).
+    pub slider_type_hash: u32,
     /// Tab ID hash for `Settings -> Display`.
     pub display_tab_id: u32,
     /// Tab ID for `Settings -> Controller` (the order the tabs log in, read against the
@@ -1811,6 +1818,9 @@ const HOOKS: &[Hooks] = &[Hooks {
         vt_toggle_inner: 0x061C_AED0,
         vt_int_main: 0x061C_ACA0,
         vt_int_inner: 0x061C_ACF0,
+        vt_slider_main: 0x061C_AD60,
+        vt_slider_inner: 0x061C_ADB0,
+        slider_type_hash: 0x80F3_187A,
         display_tab_id: 0x8CB1_18F1,
         controller_tab_id: 0x8555_6C49,
         toggle_type_hash: 0x21FD_55A2,
