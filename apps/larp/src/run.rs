@@ -130,11 +130,16 @@ pub fn run(
     // The settings file first: mouse and keyboard is a setting of the title's (`darner_mouse`,
     // the launcher's Controls tab and F10), and `auto` asks whether it is on.
     larp_hle::settings::load(larp_hle::runtime::title().settings_file());
+    larp_hle::modules::gameinput::mnk::load_bindings(&larp_hle::runtime::title().settings_file());
     {
         let prompts_env = std::env::var("LARP_PROMPTS").ok();
         let env_lc = prompts_env.as_deref().map(|s| s.trim().to_ascii_lowercase());
         if let Some(keys) = larp_hle::modules::gameinput::mnk::prompt_keys() {
             larp_game::prompts::use_bound_keys(keys);
+        }
+        // The PC layout names other keys on a menu (Enter, Esc, Q and E for the tabs).
+        if let Some(keys) = larp_hle::modules::gameinput::mnk::menu_prompt_keys() {
+            larp_game::prompts::use_menu_keys(keys);
         }
         larp_game::prompts::use_printed_letters(
             larp_hle::modules::gameinput::mnk::printed_letters(),
@@ -156,7 +161,16 @@ pub fn run(
         if let Some(b) = build {
             let (styles,pick): (Vec<Style>,prompts::hook::Pick) = if dynamic {
                 prompts::follow_input(style);
-                (vec![Style::KeyCaps,Style::PlayStation],Box::new(prompts::input_style))
+                if prompts::has_menu_keys() {
+                    // Key caps switch to the menu's while one is open.
+                    let pick: prompts::hook::Pick = Box::new(|| match prompts::input_style() {
+                        Some(Style::KeyCaps) if larp_hle::modules::gameinput::mnk::in_menu() => Some(Style::KeyCapsMenu),
+                        other => other,
+                    });
+                    (vec![Style::KeyCaps,Style::PlayStation,Style::KeyCapsMenu],pick)
+                } else {
+                    (vec![Style::KeyCaps,Style::PlayStation],Box::new(prompts::input_style))
+                }
             } else {
                 (style.into_iter().collect(),Box::new(move || style))
             };

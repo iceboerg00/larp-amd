@@ -60,7 +60,50 @@ enum WidgetKind {
     /// Native slider over the choices `1..=choices.len()` (the choice's number is
     /// the slider's); `default` is where it stands while the option is at default.
     Slider { default: i32 },
+    /// A key of the PC layout ([`Binding`]): a native toggle row whose label names the
+    /// key; pressing it waits for the next key (`larp_hle` `gameinput::mnk`).
+    Binding,
 }
+
+/// What a [`WidgetKind::Binding`] row changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Binding {
+    /// The PC layout action at this index.
+    Action(usize),
+    /// Every key back to its default.
+    Reset,
+}
+
+/// A binding row's label changed (a key was taken, or a wait began): the title is
+/// asked to sync the page from its UI thread at the next text lookup.
+static NEEDS_SYNC: AtomicBool = AtomicBool::new(false);
+
+/// `"<label>: <key>"` for a binding row, kept for the title to read (each text once).
+fn binding_label(label: &str, binding: Binding) -> *const c_char {
+    static TEXTS: std::sync::Mutex<Vec<(String, &'static std::ffi::CStr)>> = std::sync::Mutex::new(Vec::new());
+    let text = match binding {
+        Binding::Action(index) => {
+            format!("{label}: {}", larp_hle::modules::gameinput::mnk::binding_key_name(index))
+        }
+        Binding::Reset => label.to_owned(),
+    };
+    let mut texts = TEXTS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, c)) = texts.iter().find(|(t, _)| *t == text) {
+        return c.as_ptr();
+    }
+    let Ok(c) = CString::new(text.clone()) else { return std::ptr::null() };
+    let leaked: &'static std::ffi::CStr = Box::leak(c.into_boxed_c_str());
+    texts.push((text, leaked));
+    leaked.as_ptr()
+}
+
+/// The groups the PC layout's keys are shown in, after [`GROUPS`].
+const BINDING_GROUPS: [(&str, &str); 4] = [
+    ("ON FOOT", "KEYS: ON FOOT"),
+    ("DRIVING", "KEYS: DRIVING"),
+    ("FLYING", "KEYS: FLYING"),
+    ("MENUS", "KEYS: MENUS"),
+];
 
 /// The UI template hash (`+0x34`) of the title's int sliders, read from a native
 /// slider item once one is in the pool; `0` until then (sliders are steppers).
@@ -156,9 +199,14 @@ fn group_tab(tab: Tab, meta: &DisplayMenu, mnk_tab: Option<u32>) -> u32 {
 }
 
 struct ItemSpec {
-    /// Index into [`GROUPS`].
+    /// Index into the built groups ([`GROUPS`], then [`BINDING_GROUPS`]).
     group: usize,
+    /// The setting (`""` for a binding row).
     key: &'static str,
+    /// What a binding row changes.
+    binding: Option<Binding>,
+    /// A binding row's label without its key.
+    binding_label: &'static str,
     kind: WidgetKind,
     item_id: u32,
     label_hash: u32,
@@ -184,6 +232,9 @@ struct HookState {
     mnk_tab: Option<u32>,
 }
 
+/// Tabs whose items were written to [`note`].
+static DUMPED: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
 /// Tab IDs already logged.
 static TABS_SEEN: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
 
@@ -196,6 +247,8 @@ static mut CUSTOM_TOGGLE_MAIN_VT: [usize; 10] = [0; 10];
 static mut CUSTOM_TOGGLE_INNER_VT: [usize; 2] = [0; 2];
 static mut CUSTOM_INT_MAIN_VT: [usize; 10] = [0; 10];
 static mut CUSTOM_INT_INNER_VT: [usize; 2] = [0; 2];
+static mut CUSTOM_BIND_MAIN_VT: [usize; 10] = [0; 10];
+static mut CUSTOM_BIND_INNER_VT: [usize; 2] = [0; 2];
 
 type LoadCategoryFn = unsafe extern "C" fn(*mut c_void, *const u32);
 type TextLookupFn = unsafe extern "C" fn(*mut c_void, u32, u8) -> *const c_char;
@@ -268,7 +321,7 @@ fn localized_about(def: &Setting) -> String {
 fn format_description(def: &Setting, kind: WidgetKind) -> String {
     let about = localized_about(def);
     match kind {
-        WidgetKind::Toggle { .. } | WidgetKind::Slider { .. } => about,
+        WidgetKind::Toggle { .. } | WidgetKind::Slider { .. } | WidgetKind::Binding => about,
         WidgetKind::Stepper => {
             let default_word = larp_core::i18n::text("menu.value.default");
             let mut choices = Vec::with_capacity(def.choices.len() + 1);
@@ -320,7 +373,7 @@ fn build_catalog() -> (HashMap<u32, CString>, Vec<BuiltGroup>, Vec<ItemSpec>) {
         let desc = format_description(def, entry.kind);
         let desc_hash = alloc_text(&desc);
         let value_labels = match entry.kind {
-            WidgetKind::Toggle { .. } => Vec::new(),
+            WidgetKind::Toggle { .. } | WidgetKind::Binding => Vec::new(),
             // A slider's labels are only used while no native slider template is known.
             WidgetKind::Stepper | WidgetKind::Slider { .. } => {
                 let mut v = Vec::with_capacity(def.choices.len() + 1);
@@ -340,6 +393,8 @@ fn build_catalog() -> (HashMap<u32, CString>, Vec<BuiltGroup>, Vec<ItemSpec>) {
         items.push(ItemSpec {
             group,
             key: entry.key,
+            binding: None,
+            binding_label: "",
             kind: entry.kind,
             item_id: SYNTH_HASH_BASE + 0x1000 + idx as u32,
             label_hash,
@@ -348,6 +403,44 @@ fn build_catalog() -> (HashMap<u32, CString>, Vec<BuiltGroup>, Vec<ItemSpec>) {
             max_choice: def.choices.len() as i32,
             last_label_state: AtomicU64::new(u64::MAX),
             value_labels,
+        });
+    }
+
+    // The PC layout's keys, a group per context; a reset row first.
+    let mut groups = groups;
+    let first_binding_group = groups.len();
+    for (_, title) in BINDING_GROUPS {
+        groups.push(BuiltGroup { hash: alloc_text(title), tab: Tab::MouseAndKeyboard });
+    }
+    let binding_desc = alloc_text(
+        "PC layout only. Press Enter, then the key you want; Esc keeps the old one. A key another action has in the same place is swapped.",
+    );
+    let reset_desc = alloc_text("Every PC layout key back to its GTA V style default.");
+    let mut rows: Vec<(usize, Binding, &'static str, u32)> =
+        vec![(first_binding_group, Binding::Reset, "Reset all keys to default", reset_desc)];
+    for row in larp_hle::modules::gameinput::mnk::binding_rows() {
+        let Some(g) = BINDING_GROUPS.iter().position(|(name, _)| *name == row.group) else { continue };
+        rows.push((first_binding_group + g, Binding::Action(row.index), row.label, binding_desc));
+    }
+    // Rows in their groups' order.
+    rows.sort_by_key(|row| row.0);
+    let first_id = items.len();
+    for (n, (group, binding, label, desc_hash)) in rows.into_iter().enumerate() {
+        let label_hash = alloc_text(label);
+        let alt_label_hash = alloc_text(label);
+        items.push(ItemSpec {
+            group,
+            key: "",
+            binding: Some(binding),
+            binding_label: label,
+            kind: WidgetKind::Binding,
+            item_id: SYNTH_HASH_BASE + 0x1000 + (first_id + n) as u32,
+            label_hash,
+            alt_label_hash,
+            desc_hash,
+            max_choice: 1,
+            last_label_state: AtomicU64::new(u64::MAX),
+            value_labels: Vec::new(),
         });
     }
 
@@ -451,6 +544,10 @@ fn lookup_synthetic_text(
         .iter()
         .find(|it| it.label_hash == hash || it.alt_label_hash == hash)
     {
+        if let Some(binding) = spec.binding {
+            let text = binding_label(spec.binding_label, binding);
+            return (!text.is_null()).then_some(text);
+        }
         if drawn_as_slider(spec.kind) {
             return texts.get(&spec.label_hash).map(|c| c.as_ptr());
         }
@@ -492,6 +589,17 @@ unsafe extern "C" fn hook_text_lookup(ctx: *mut c_void, hash: u32, flag: u8) -> 
             std::ptr::null()
         }
     };
+    if NEEDS_SYNC.load(Ordering::Relaxed)
+        && !larp_hle::modules::gameinput::mnk::rebinding()
+        && NEEDS_SYNC.swap(false, Ordering::AcqRel)
+        && let Some(st) = STATE.get()
+    {
+        // SAFETY: the title's UI thread (its text lookup), as for a native change.
+        unsafe {
+            let post_sync: PostSettingsSyncFn = std::mem::transmute(st.base + st.meta.post_settings_sync);
+            post_sync(std::ptr::null_mut());
+        }
+    }
     if (SYNTH_HASH_BASE..SYNTH_HASH_END).contains(&hash) {
         if let Some(st) = STATE.get() {
             return dispatch_text_lookup(
@@ -586,6 +694,54 @@ unsafe extern "C" fn on_custom_toggle(inner: *mut c_void) {
     }
 }
 
+/// A binding row's `Sync`: its label is re-asked when the key it names changed, and
+/// its switch is kept off.
+unsafe extern "C" fn custom_sync_binding(this: *mut c_void, ctx: *mut c_void) {
+    if this.is_null() {
+        return;
+    }
+    let Some(st) = STATE.get() else { return };
+    // SAFETY: `this` is a synthesized binding slot (a toggle's layout).
+    unsafe {
+        let addr = this as usize;
+        let item_id = ((addr + 0x58) as *const u32).read_unaligned();
+        let Some(spec) = st.items.iter().find(|it| it.item_id == item_id) else { return };
+        let Some(binding) = spec.binding else { return };
+        ((addr + 0x68) as *mut u8).write(0);
+        let text = binding_label(spec.binding_label, binding) as u64;
+        let prev = spec.last_label_state.swap(text, Ordering::AcqRel);
+        if prev != u64::MAX && prev != text {
+            let cur_hash = ((addr + 0x1C) as *const u32).read_unaligned();
+            let next_hash = if cur_hash == spec.label_hash { spec.alt_label_hash } else { spec.label_hash };
+            let notify_int: NotifyIntFn = std::mem::transmute(st.base + st.meta.notify_int);
+            notify_int((addr + 0x1C) as *mut i32, next_hash as i32, ctx, PROP_LABEL_HASH);
+        }
+    }
+}
+
+/// A binding row pressed: wait for its key (or reset them all).
+unsafe extern "C" fn on_custom_binding(inner: *mut c_void) {
+    if inner.is_null() {
+        return;
+    }
+    let Some(st) = STATE.get() else { return };
+    // SAFETY: `inner` is `item + 0x60`; `item + 0x58` holds our `item_id`.
+    let item_id = unsafe { (((inner as usize).wrapping_sub(0x60) + 0x58) as *const u32).read_unaligned() };
+    let Some(binding) = st.items.iter().find(|it| it.item_id == item_id).and_then(|it| it.binding) else {
+        return;
+    };
+    match binding {
+        Binding::Action(index) => larp_hle::modules::gameinput::mnk::start_rebind(index),
+        Binding::Reset => larp_hle::modules::gameinput::mnk::reset_bindings(),
+    }
+    NEEDS_SYNC.store(true, Ordering::Release);
+    // SAFETY: called on the UI thread, as the native toggle's change is.
+    unsafe {
+        let post_sync: PostSettingsSyncFn = std::mem::transmute(st.base + st.meta.post_settings_sync);
+        post_sync(std::ptr::null_mut());
+    }
+}
+
 unsafe extern "C" fn on_custom_stepper(inner: *mut c_void) {
     if inner.is_null() {
         return;
@@ -635,6 +791,15 @@ unsafe fn init_custom_vtables(base: usize, meta: &DisplayMenu) {
 
         CUSTOM_TOGGLE_INNER_VT[0] = src_t_inner.add(0).read();
         CUSTOM_TOGGLE_INNER_VT[1] = on_custom_toggle as *const () as usize;
+
+        for i in 0..10 {
+            CUSTOM_BIND_MAIN_VT[i] = src_t_main.add(i).read();
+        }
+        CUSTOM_BIND_MAIN_VT[7] = custom_noop_init as *const () as usize;
+        CUSTOM_BIND_MAIN_VT[8] = custom_always_visible as *const () as usize;
+        CUSTOM_BIND_MAIN_VT[9] = custom_sync_binding as *const () as usize;
+        CUSTOM_BIND_INNER_VT[0] = src_t_inner.add(0).read();
+        CUSTOM_BIND_INNER_VT[1] = on_custom_binding as *const () as usize;
 
         let src_i_main = (base + meta.vt_int_main) as *const usize;
         let src_i_inner = (base + meta.vt_int_inner) as *const usize;
@@ -709,17 +874,32 @@ unsafe fn pool_alloc_from_header(
     }
 }
 
+/// Appends to `logs\display_menu.txt` beside the package's `bin` (the log has
+/// dropped this module's lines before).
+fn note(text: &str) {
+    use std::io::Write;
+    let Some(dir) = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.parent()?.join("logs"))) else {
+        return;
+    };
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("display_menu.txt")) {
+        let _ = writeln!(f, "{text}");
+    }
+}
+
 /// The UI template the title's int sliders use: the `+0x34` most of the native
-/// items with the int item's vtable carry (steppers carry 0). Logs what it finds.
+/// items with the int item's vtable carry (steppers carry 0). Writes every kind of
+/// item in the pool to [`note`] (vtable, template, the fields an int item has), so
+/// the slider can be told apart when it is another kind.
 ///
 /// # Safety
 /// `base` the mapped title, `meta` its checked offsets; on the UI thread.
-unsafe fn find_slider_type(base: usize, meta: &DisplayMenu) -> Option<u32> {
+unsafe fn find_slider_type(base: usize, meta: &DisplayMenu, tab: u32) -> Option<u32> {
     // SAFETY: the pool's header is validated before any slot is read; only used
     // slots (their flag set in `next_arr`) inside `storage` are read.
     unsafe {
         let pool = *((base + meta.item_pool) as *const usize);
         if pool == 0 {
+            note(&format!("tab {tab:#010x}: no item pool"));
             return None;
         }
         let storage = *(pool as *const usize);
@@ -728,36 +908,56 @@ unsafe fn find_slider_type(base: usize, meta: &DisplayMenu) -> Option<u32> {
         let next_arr = *((pool + 0x28) as *const usize);
         let flag = *((pool + 0x30) as *const u32);
         if !validate_pool_header(storage, elem_size, capacity, next_arr) || flag == 0 {
+            note(&format!(
+                "tab {tab:#010x}: pool header refused (elem {elem_size:#x}, capacity {capacity}, flag {flag:#x})"
+            ));
             return None;
         }
-        let int_vt = base + meta.vt_int_main;
-        let toggle_vt = base + meta.vt_toggle_main;
-        let mut seen: Vec<(u32, u32)> = Vec::new();
-        let (mut ints, mut toggles, mut toggles_matching) = (0u32, 0u32, 0u32);
+        // (vtable, template) -> count, samples of (label, words at +0x60..+0x80)
+        let mut kinds: Vec<((usize, u32), u32, Vec<(u32, [u32; 8])>)> = Vec::new();
+        let mut used = 0u32;
         for i in 0..capacity.min(0x4000) as usize {
             if (next_arr as *const u32).add(i).read() & flag == 0 {
                 continue;
             }
+            used += 1;
             let item = storage + i * elem_size;
             let vt = (item as *const usize).read();
             let template = ((item + 0x34) as *const u32).read_unaligned();
-            if vt == toggle_vt {
-                toggles += 1;
-                toggles_matching += u32::from(template == meta.toggle_type_hash);
-            } else if vt == int_vt {
-                ints += 1;
-                if template != 0 {
-                    match seen.iter_mut().find(|(t, _)| *t == template) {
-                        Some((_, n)) => *n += 1,
-                        None => seen.push((template, 1)),
+            let label = ((item + 0x1C) as *const u32).read_unaligned();
+            let mut words = [0u32; 8];
+            for (w, word) in words.iter_mut().enumerate() {
+                *word = ((item + 0x60 + w * 4) as *const u32).read_unaligned();
+            }
+            let rva = vt.wrapping_sub(base);
+            match kinds.iter_mut().find(|(k, _, _)| *k == (rva, template)) {
+                Some((_, n, samples)) => {
+                    *n += 1;
+                    if samples.len() < 6 {
+                        samples.push((label, words));
                     }
                 }
+                None => kinds.push(((rva, template), 1, vec![(label, words)])),
             }
         }
-        tracing::info!(
-            "display_menu: pool has {ints} int items (templates {seen:x?}) and {toggles} toggles ({toggles_matching} with the toggle template)"
+        let mut text = format!(
+            "tab {tab:#010x}: {used} used items of {capacity} (int vt rva {:#x}, toggle vt rva {:#x}, toggle template {:#010x})",
+            meta.vt_int_main, meta.vt_toggle_main, meta.toggle_type_hash
         );
-        seen.into_iter().max_by_key(|&(_, n)| n).map(|(t, _)| t)
+        for ((rva, template), n, samples) in &kinds {
+            text.push_str(&format!("
+  vt rva {rva:#x} template {template:#010x}: {n}"));
+            for (label, words) in samples {
+                text.push_str(&format!("
+    label {label:#010x} +0x60.. {words:08x?}"));
+            }
+        }
+        note(&text);
+        kinds
+            .iter()
+            .filter(|((rva, template), _, _)| *rva == meta.vt_int_main && *template != 0)
+            .max_by_key(|(_, n, _)| *n)
+            .map(|((_, template), _, _)| *template)
     }
 }
 
@@ -800,6 +1000,17 @@ unsafe fn build_item(base: usize, meta: &DisplayMenu, spec: &ItemSpec) -> Option
                 ((addr + 0x60) as *mut usize)
                     .write(std::ptr::addr_of!(CUSTOM_TOGGLE_INNER_VT) as usize);
                 ((addr + 0x68) as *mut u8).write(is_on);
+                ((addr + 0x69) as *mut u8).write(0);
+                ((addr + 0x6A) as *mut u8).write(1);
+                ((addr + 0x6B) as *mut u8).write(1);
+                ((addr + 0x6C) as *mut u8).write(0);
+                ((addr + 0x6D) as *mut u8).write(1);
+            }
+            WidgetKind::Binding => {
+                ((addr + 0x00) as *mut usize).write(std::ptr::addr_of!(CUSTOM_BIND_MAIN_VT) as usize);
+                ((addr + 0x34) as *mut u32).write(meta.toggle_type_hash);
+                ((addr + 0x60) as *mut usize).write(std::ptr::addr_of!(CUSTOM_BIND_INNER_VT) as usize);
+                ((addr + 0x68) as *mut u8).write(0);
                 ((addr + 0x69) as *mut u8).write(0);
                 ((addr + 0x6A) as *mut u8).write(1);
                 ((addr + 0x6B) as *mut u8).write(1);
@@ -949,10 +1160,20 @@ unsafe extern "C" fn hook_load_category(list: *mut c_void, tab_id: *const u32) {
     // populating `list` for this tab.
     unsafe {
         init_custom_vtables(st.base, &st.meta);
-        if slider_type() == 0 {
-            if let Some(t) = find_slider_type(st.base, &st.meta) {
-                SLIDER_TYPE.store(t, Ordering::Relaxed);
-                tracing::info!("display_menu: the title's sliders use template {t:#010x}");
+        let first_visit = {
+            let mut dumped = DUMPED.lock().unwrap_or_else(|e| e.into_inner());
+            let first = !dumped.contains(&tid) && dumped.len() < 16;
+            if first {
+                dumped.push(tid);
+            }
+            first
+        };
+        if first_visit {
+            if let Some(t) = find_slider_type(st.base, &st.meta, tid) {
+                if slider_type() == 0 {
+                    SLIDER_TYPE.store(t, Ordering::Relaxed);
+                    note(&format!("sliders: template {t:#010x}"));
+                }
             }
         }
         let find_or_create: FindOrCreateGroupFn =
@@ -984,6 +1205,7 @@ unsafe extern "C" fn hook_load_category(list: *mut c_void, tab_id: *const u32) {
         }
         if added > 0 {
             tracing::info!("display_menu: {added} larp rows added to tab {tid:#010x}");
+            note(&format!("tab {tid:#010x}: {added} larp rows added"));
             let count_fn: CountVisibleRowsFn =
                 std::mem::transmute(st.base + st.meta.count_visible_rows);
             let set_rows_fn: SetRowCountFn = std::mem::transmute(st.base + st.meta.set_row_count);
@@ -1016,8 +1238,13 @@ mod tests {
         larp_core::i18n::set_language(Some("en"));
         let (texts, groups, items) = build_catalog();
         larp_core::i18n::set_language(Some(prev));
-        assert_eq!(items.len(), GROUPS.iter().map(|g| g.entries.len()).sum::<usize>());
-        assert_eq!(groups.len(), GROUPS.len());
+        let settings_rows = items.iter().filter(|it| it.binding.is_none()).count();
+        assert_eq!(settings_rows, GROUPS.iter().map(|g| g.entries.len()).sum::<usize>());
+        assert_eq!(groups.len(), GROUPS.len() + BINDING_GROUPS.len());
+        // Every rebindable key has a row, and there is one reset row.
+        let bindings = items.iter().filter(|it| matches!(it.binding, Some(Binding::Action(_)))).count();
+        assert_eq!(bindings, larp_hle::modules::gameinput::mnk::binding_rows().len());
+        assert_eq!(items.iter().filter(|it| it.binding == Some(Binding::Reset)).count(), 1);
         for g in &groups {
             assert!(texts.contains_key(&g.hash));
         }
@@ -1053,6 +1280,24 @@ mod tests {
         assert_eq!(group_tab(Tab::MouseAndKeyboard, &meta, None), meta.controller_tab_id);
         assert_eq!(group_tab(Tab::MouseAndKeyboard, &meta, Some(0x1234_ABCD)), 0x1234_ABCD);
         assert_eq!(group_tab(Tab::Display, &meta, Some(0x1234_ABCD)), meta.display_tab_id);
+    }
+
+    #[test]
+    fn binding_rows_name_their_key_and_sit_in_their_context_group() {
+        let _guard = LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (texts, groups, items) = build_catalog();
+        let title = |g: usize| texts.get(&groups[g].hash).unwrap().to_str().unwrap().to_owned();
+        let jump = items.iter().find(|it| it.binding_label == "Jump / climb").expect("jump row");
+        assert_eq!(title(jump.group), "KEYS: ON FOOT");
+        let text = lookup_synthetic_text(&texts, &items, jump.label_hash, |_| None).unwrap();
+        assert_eq!(unsafe { std::ffi::CStr::from_ptr(text) }.to_str().unwrap(), "Jump / climb: Space");
+        let horn = items.iter().find(|it| it.binding_label == "Horn").expect("horn row");
+        assert_eq!(title(horn.group), "KEYS: DRIVING");
+        let tab = items.iter().find(|it| it.binding_label == "Next tab").expect("next tab row");
+        assert_eq!(title(tab.group), "KEYS: MENUS");
+        // Groups keep their rows together, in order.
+        let order: Vec<usize> = items.iter().map(|it| it.group).collect();
+        assert!(order.windows(2).all(|w| w[0] <= w[1]), "{order:?}");
     }
 
     #[test]
@@ -1135,8 +1380,9 @@ mod tests {
                 "duplicate alt_label_hash for {}",
                 item.key
             );
+            // The binding rows share one description.
             assert!(
-                seen_text_hashes.insert(item.desc_hash),
+                seen_text_hashes.insert(item.desc_hash) || item.binding.is_some(),
                 "duplicate desc_hash for {}",
                 item.key
             );

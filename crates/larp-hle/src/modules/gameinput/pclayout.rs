@@ -1,28 +1,31 @@
-//! A PC keyboard layout for mouse and keyboard (`LARP_MNK_LAYOUT=pc`), in place of
-//! Darner's stand-in table and `bindings.ini` (`super::mnk`).
+//! The PC keyboard layout of mouse and keyboard (the default; `mnk_layout` in the
+//! settings, `LARP_MNK_LAYOUT=darner` for Darner's stand-in table and `bindings.ini`,
+//! `super::mnk`).
 //!
 //! The title reads a gamepad only, so every key still ends as a pad control. What
 //! changes is that the keys are read by what is on the screen ([`Context`]): a menu,
-//! on foot (also as a passenger), driving, or flying. In each context a key drives
-//! one thing, and keys that mean something only in play (Shift, Ctrl, R, E) do
-//! nothing on a menu, so Shift no longer confirms and R no longer backs out.
+//! on foot (also as a passenger), driving, or flying. Each [`Action`] is one key in
+//! some of those contexts; in one context a key does one thing, and keys that mean
+//! something only in play (Shift, Ctrl, R) do nothing on a menu.
 //!
-//! What each pad control does in each context follows the title's own control
-//! table (`uiSettingsGamepadControlsData`, standard layout, as larp-amd pull request
-//! 917 reads it): on foot A sprints, X jumps, Y interacts, B is melee/reload, RB
-//! covers, LS crouches; driving A is the handbrake, X the headlights, LS the horn, RB
-//! the vehicle's weapon, D-pad left the radio; flying RT and LT are the throttle, X
-//! and B yaw, the left stick pitches and rolls, LS the landing gear.
+//! The keys follow GTA V's and RDR2's PC defaults where the title has the control:
+//! WASD, Shift sprint, Space jump, F enter / exit / interact (the title has one
+//! button for all three), R melee and reload, Q cover, Ctrl crouch, Tab the weapon
+//! wheel, C look behind, M the map, Esc the pause menu, the arrows the phone and the
+//! D-pad; driving Space handbrake, E horn, H headlights, Q radio; menus Enter, Esc,
+//! Q and E for the tabs. What each pad control does in each context follows the
+//! title's own control table (`uiSettingsGamepadControlsData`, as larp-amd pull
+//! request 917 reads it).
 //!
-//! The title's prompts are drawn once at the start with one key per control
-//! (`larp_game::prompts::use_bound_keys`), so the key a prompt names
-//! ([`prompt_keys`]) is one that drives that control in as many contexts as it can:
-//! Enter is A and Backspace is B everywhere, F is Y, Tab is LB, C is RS, V is View,
-//! P is Menu, the arrows are the D-pad.
+//! Every action marked rebindable can be given another key in the title's Settings
+//! (`apps/larp` `display_menu`), saved in `pc_bindings.ini` beside `settings.ini`.
 //!
 //! A key held while the context changes keeps the meaning it had when it went down
-//! ([`Latch`]): Esc opens the pause menu on foot and is B on a menu, and the Esc that
-//! opened it does not also back out of it.
+//! ([`Latch`]): Esc opens the pause menu on foot and is back on a menu, and the Esc
+//! that opened it does not also back out of it.
+
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex, MutexGuard, RwLock};
 
 use larp_core::pad::PadControl;
 
@@ -44,11 +47,11 @@ pub(crate) enum Context {
     Flying,
 }
 
-/// A key: a letter by its place on the keyboard (set 1 scan code, the US letter
-/// there), so the same keys are under the fingers on every layout; other keys by
+/// A key: a letter or digit by its place on the keyboard (set 1 scan code, the US
+/// key there), so the same keys are under the fingers on every layout; other keys by
 /// their virtual key (Shift, Ctrl, Alt either side).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Key {
+pub enum Key {
     Place(u32),
     Vk(u8),
 }
@@ -87,7 +90,6 @@ const Q: Key = Key::Place(0x10);
 const W: Key = Key::Place(0x11);
 const E: Key = Key::Place(0x12);
 const R: Key = Key::Place(0x13);
-const T: Key = Key::Place(0x14);
 const P: Key = Key::Place(0x19);
 const KEY_A: Key = Key::Place(0x1E);
 const S: Key = Key::Place(0x1F);
@@ -97,103 +99,118 @@ const G: Key = Key::Place(0x22);
 const H: Key = Key::Place(0x23);
 const Z: Key = Key::Place(0x2C);
 const C: Key = Key::Place(0x2E);
-const V: Key = Key::Place(0x2F);
+const M: Key = Key::Place(0x32);
 
-/// The same in every context: what a prompt names works wherever it is shown.
-const EVERYWHERE: &[(Key, Out)] = &[
-    (Key::Vk(VK_RETURN), Out::Button(A)),
-    (Key::Vk(VK_BACK), Out::Button(B)),
-    (F, Out::Button(Y)),
-    (Key::Vk(VK_TAB), Out::Button(LEFT_SHOULDER)),
-    (C, Out::Button(RIGHT_STICK)),
-    (V, Out::Button(VIEW)),
-    (P, Out::Button(MENU)),
-    (Key::Vk(VK_UP), Out::Button(UP)),
-    (Key::Vk(VK_DOWN), Out::Button(DOWN)),
-    (Key::Vk(VK_LEFT), Out::Button(LEFT)),
-    (Key::Vk(VK_RIGHT), Out::Button(RIGHT)),
+use Context::{Driving, Flying, Menu, OnFoot};
+
+const ALL: &[Context] = &[Menu, OnFoot, Driving, Flying];
+const PLAY: &[Context] = &[OnFoot, Driving, Flying];
+
+/// One key's job.
+pub(crate) struct Action {
+    /// Its name in `pc_bindings.ini`.
+    pub(crate) id: &'static str,
+    /// Its name in the Settings rows.
+    pub(crate) label: &'static str,
+    contexts: &'static [Context],
+    out: Out,
+    key: Key,
+    /// Offered for rebinding in the Settings (else a fixed extra key).
+    pub(crate) rebind: bool,
+}
+
+const fn act(id: &'static str, label: &'static str, contexts: &'static [Context], out: Out, key: Key) -> Action {
+    Action { id, label, contexts, out, key, rebind: true }
+}
+
+const fn fixed(id: &'static str, contexts: &'static [Context], out: Out, key: Key) -> Action {
+    Action { id, label: "", contexts, out, key, rebind: false }
+}
+
+const fn b(bit: u32) -> Out {
+    Out::Button(bit)
+}
+
+/// Every key's job, rebindable ones grouped by the context they belong to.
+pub(crate) const ACTIONS: &[Action] = &[
+    // On foot.
+    act("forward", "Move forward", &[OnFoot], Out::MoveUp, W),
+    act("back", "Move back", &[OnFoot], Out::MoveDown, S),
+    act("left", "Move left", &[OnFoot], Out::MoveLeft, KEY_A),
+    act("right", "Move right", &[OnFoot], Out::MoveRight, D),
+    act("sprint", "Sprint", &[OnFoot], b(A), Key::Vk(VK_SHIFT)),
+    act("jump", "Jump / climb", &[OnFoot], b(X), Key::Vk(VK_SPACE)),
+    act("interact", "Interact / enter / exit vehicle", PLAY, b(Y), F),
+    act("melee", "Melee / reload", &[OnFoot, Driving], b(B), R),
+    act("cover", "Take cover", &[OnFoot], b(RIGHT_SHOULDER), Q),
+    act("crouch", "Crouch", &[OnFoot], b(LEFT_STICK), Key::Vk(VK_CONTROL)),
+    act("weapon_wheel", "Weapon wheel", PLAY, b(LEFT_SHOULDER), Key::Vk(VK_TAB)),
+    act("look_behind", "Look behind", PLAY, b(RIGHT_STICK), C),
+    act("radar", "Expand radar", &[OnFoot], b(DOWN), Z),
+    act("detonate", "Detonate", &[OnFoot], b(RIGHT), G),
+    act("map", "Map", ALL, b(VIEW), M),
+    act("pause", "Pause menu", PLAY, b(MENU), Key::Vk(VK_ESCAPE)),
+    // Driving.
+    act("accelerate", "Accelerate", &[Driving], Out::Rt, W),
+    act("brake", "Brake / reverse", &[Driving], Out::Lt, S),
+    act("steer_left", "Steer left", &[Driving], Out::MoveLeft, KEY_A),
+    act("steer_right", "Steer right", &[Driving], Out::MoveRight, D),
+    act("handbrake", "Handbrake", &[Driving], b(A), Key::Vk(VK_SPACE)),
+    act("headlights", "Headlights", &[Driving], b(X), H),
+    act("horn", "Horn", &[Driving], b(LEFT_STICK), E),
+    act("radio", "Radio", &[Driving, Flying], b(LEFT), Q),
+    act("lean_forward", "Lean forward", &[Driving], Out::MoveUp, Key::Vk(VK_SHIFT)),
+    act("lean_back", "Lean back", &[Driving], Out::MoveDown, Key::Vk(VK_CONTROL)),
+    // Flying.
+    act("throttle_up", "Throttle up", &[Flying], Out::Rt, W),
+    act("throttle_down", "Throttle down", &[Flying], Out::Lt, S),
+    act("yaw_left", "Yaw left", &[Flying], b(X), KEY_A),
+    act("yaw_right", "Yaw right", &[Flying], b(B), D),
+    act("nose_down", "Nose down", &[Flying], Out::MoveUp, Key::Vk(VK_NUMPAD8)),
+    act("nose_up", "Nose up", &[Flying], Out::MoveDown, Key::Vk(VK_NUMPAD5)),
+    act("roll_left", "Roll left", &[Flying], Out::MoveLeft, Key::Vk(VK_NUMPAD4)),
+    act("roll_right", "Roll right", &[Flying], Out::MoveRight, Key::Vk(VK_NUMPAD6)),
+    act("aircraft_weapon", "Aircraft weapon", &[Flying], b(RIGHT_SHOULDER), Key::Vk(VK_SPACE)),
+    act("landing_gear", "Landing gear", &[Flying], b(LEFT_STICK), G),
+    // Menus.
+    act("menu_select", "Select", &[Menu], b(A), Key::Vk(VK_RETURN)),
+    act("menu_back", "Back", &[Menu], b(B), Key::Vk(VK_ESCAPE)),
+    act("menu_x", "Menu option (X)", &[Menu], b(X), Key::Vk(VK_SPACE)),
+    act("menu_y", "Menu option (Y)", &[Menu], b(Y), F),
+    act("tab_left", "Previous tab", &[Menu], b(LEFT_SHOULDER), Q),
+    act("tab_right", "Next tab", &[Menu], b(RIGHT_SHOULDER), E),
+    // Fixed: the phone's select and back in play (it is not seen as a menu), the
+    // arrows as the D-pad, P as the pause button, the menus' stick and triggers.
+    fixed("phone_select", PLAY, b(A), Key::Vk(VK_RETURN)),
+    fixed("phone_back", PLAY, b(B), Key::Vk(VK_BACK)),
+    fixed("menu_back_2", &[Menu], b(B), Key::Vk(VK_BACK)),
+    fixed("pause_2", ALL, b(MENU), P),
+    fixed("up", ALL, b(UP), Key::Vk(VK_UP)),
+    fixed("down", ALL, b(DOWN), Key::Vk(VK_DOWN)),
+    fixed("dpad_left", ALL, b(LEFT), Key::Vk(VK_LEFT)),
+    fixed("dpad_right", ALL, b(RIGHT), Key::Vk(VK_RIGHT)),
+    fixed("menu_up", &[Menu], Out::MoveUp, W),
+    fixed("menu_down", &[Menu], Out::MoveDown, S),
+    fixed("menu_left", &[Menu], Out::MoveLeft, KEY_A),
+    fixed("menu_right", &[Menu], Out::MoveRight, D),
+    fixed("menu_zoom_in", &[Menu], Out::Rt, Key::Vk(VK_PRIOR)),
+    fixed("menu_zoom_out", &[Menu], Out::Lt, Key::Vk(VK_NEXT)),
 ];
 
-/// Menus: Esc backs out, WASD move the stick (the map's cursor), Space is the
-/// menu's X action, Q the next tab (Tab the previous), Page Up and Page Down the
-/// triggers (the map's zoom). Shift, Ctrl, R and E do nothing.
-const MENU_ONLY: &[(Key, Out)] = &[
-    (Key::Vk(VK_ESCAPE), Out::Button(B)),
-    (W, Out::MoveUp),
-    (S, Out::MoveDown),
-    (KEY_A, Out::MoveLeft),
-    (D, Out::MoveRight),
-    (Key::Vk(VK_SPACE), Out::Button(X)),
-    (Q, Out::Button(RIGHT_SHOULDER)),
-    (Key::Vk(VK_PRIOR), Out::Rt),
-    (Key::Vk(VK_NEXT), Out::Lt),
-];
+/// The keys in use: [`ACTIONS`]' own, or what `pc_bindings.ini` gives.
+static KEYS: LazyLock<RwLock<Vec<Key>>> = LazyLock::new(|| RwLock::new(ACTIONS.iter().map(|a| a.key).collect()));
 
-/// On foot: WASD move, Shift sprints, Space jumps, E interacts, R is melee/reload,
-/// Q covers, Ctrl crouches, T the phone, Z the radar, G detonates, Esc pauses. The
-/// mouse fires and aims (`super::mnk`).
-const ON_FOOT_ONLY: &[(Key, Out)] = &[
-    (Key::Vk(VK_ESCAPE), Out::Button(MENU)),
-    (W, Out::MoveUp),
-    (S, Out::MoveDown),
-    (KEY_A, Out::MoveLeft),
-    (D, Out::MoveRight),
-    (Key::Vk(VK_SHIFT), Out::Button(A)),
-    (Key::Vk(VK_SPACE), Out::Button(X)),
-    (E, Out::Button(Y)),
-    (R, Out::Button(B)),
-    (Q, Out::Button(RIGHT_SHOULDER)),
-    (Key::Vk(VK_CONTROL), Out::Button(LEFT_STICK)),
-    (T, Out::Button(UP)),
-    (Z, Out::Button(DOWN)),
-    (G, Out::Button(RIGHT)),
-];
+fn keys() -> Vec<Key> {
+    KEYS.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
 
-/// Driving: W and S are throttle and brake, A and D steer, Space the handbrake,
-/// H the headlights, E the horn, Q the radio (D-pad left: tap indicates), Shift and
-/// Ctrl lean (as in Darner), T the phone. The mouse buttons are the bumpers: left
-/// the vehicle's weapon (`super::mnk`).
-const DRIVING_ONLY: &[(Key, Out)] = &[
-    (Key::Vk(VK_ESCAPE), Out::Button(MENU)),
-    (W, Out::Rt),
-    (S, Out::Lt),
-    (KEY_A, Out::MoveLeft),
-    (D, Out::MoveRight),
-    (Key::Vk(VK_SPACE), Out::Button(A)),
-    (H, Out::Button(X)),
-    (E, Out::Button(LEFT_STICK)),
-    (R, Out::Button(B)),
-    (Q, Out::Button(LEFT)),
-    (Key::Vk(VK_SHIFT), Out::MoveUp),
-    (Key::Vk(VK_CONTROL), Out::MoveDown),
-    (T, Out::Button(UP)),
-];
-
-/// Flying: W and S the throttle, A and D yaw, the number pad's 8, 5, 4 and 6
-/// pitch and roll (the left stick), Space and the left mouse button the weapon,
-/// G the landing gear, Q the radio, T the phone.
-const FLYING_ONLY: &[(Key, Out)] = &[
-    (Key::Vk(VK_ESCAPE), Out::Button(MENU)),
-    (W, Out::Rt),
-    (S, Out::Lt),
-    (KEY_A, Out::Button(X)),
-    (D, Out::Button(B)),
-    (Key::Vk(VK_NUMPAD8), Out::MoveUp),
-    (Key::Vk(VK_NUMPAD5), Out::MoveDown),
-    (Key::Vk(VK_NUMPAD4), Out::MoveLeft),
-    (Key::Vk(VK_NUMPAD6), Out::MoveRight),
-    (Key::Vk(VK_SPACE), Out::Button(RIGHT_SHOULDER)),
-    (G, Out::Button(LEFT_STICK)),
-    (Q, Out::Button(LEFT)),
-    (T, Out::Button(UP)),
-];
-
-fn only(context: Context) -> &'static [(Key, Out)] {
-    match context {
-        Context::Menu => MENU_ONLY,
-        Context::OnFoot => ON_FOOT_ONLY,
-        Context::Driving => DRIVING_ONLY,
-        Context::Flying => FLYING_ONLY,
+/// The context name a rebindable action's row is grouped under.
+pub(crate) fn group_of(action: &Action) -> &'static str {
+    match action.contexts.first() {
+        Some(OnFoot) => "ON FOOT",
+        Some(Driving) => "DRIVING",
+        Some(Flying) => "FLYING",
+        _ => "MENUS",
     }
 }
 
@@ -208,6 +225,181 @@ fn is(bound: Key, key: &KeyState) -> bool {
                 )
         }
     }
+}
+
+/// The key a pressed key is bound as: letters and digits by their place, the rest by
+/// their virtual key (either Shift, either Ctrl as one).
+pub(crate) fn key_of(key: &KeyState) -> Key {
+    if us_char(key.scan_code).is_some() {
+        return Key::Place(key.scan_code);
+    }
+    Key::Vk(match key.virtual_key {
+        0xA0 | 0xA1 => VK_SHIFT,
+        0xA2 | 0xA3 => VK_CONTROL,
+        vk => vk,
+    })
+}
+
+/// The US key at a letter's or digit's place.
+fn us_char(scan: u32) -> Option<u8> {
+    const ROWS: [(u32, &[u8]); 4] = [
+        (0x02, b"1234567890"),
+        (0x10, b"QWERTYUIOP"),
+        (0x1E, b"ASDFGHJKL"),
+        (0x2C, b"ZXCVBNM"),
+    ];
+    ROWS.iter().find_map(|&(first, row)| {
+        scan.checked_sub(first).and_then(|i| row.get(i as usize)).copied()
+    })
+}
+
+/// A key's name for the Settings rows.
+pub(crate) fn key_name(key: Key) -> String {
+    match key {
+        Key::Place(scan) => us_char(scan).map_or_else(|| format!("key {scan:#x}"), |c| char::from(c).to_string()),
+        Key::Vk(vk) => match vk {
+            VK_BACK => "Backspace".into(),
+            VK_TAB => "Tab".into(),
+            VK_RETURN => "Enter".into(),
+            VK_SHIFT => "Shift".into(),
+            VK_CONTROL => "Ctrl".into(),
+            0x12 | 0xA4 | 0xA5 => "Alt".into(),
+            0x14 => "Caps Lock".into(),
+            VK_ESCAPE => "Esc".into(),
+            VK_SPACE => "Space".into(),
+            VK_PRIOR => "Page Up".into(),
+            VK_NEXT => "Page Down".into(),
+            0x23 => "End".into(),
+            0x24 => "Home".into(),
+            VK_LEFT => "Left".into(),
+            VK_UP => "Up".into(),
+            VK_RIGHT => "Right".into(),
+            VK_DOWN => "Down".into(),
+            0x2D => "Insert".into(),
+            0x2E => "Delete".into(),
+            0x60..=0x69 => format!("Num {}", vk - 0x60),
+            0x70..=0x87 => format!("F{}", vk - 0x6F),
+            0xBA => ";".into(),
+            0xBB => "=".into(),
+            0xBC => ",".into(),
+            0xBD => "-".into(),
+            0xBE => ".".into(),
+            0xBF => "/".into(),
+            0xC0 => "`".into(),
+            0xDB => "[".into(),
+            0xDC => "\\".into(),
+            0xDD => "]".into(),
+            0xDE => "'".into(),
+            _ => format!("key {vk:#04x}"),
+        },
+    }
+}
+
+/// The key an action has now.
+pub(crate) fn action_key(index: usize) -> Option<Key> {
+    keys().get(index).copied()
+}
+
+/// Gives an action another key and saves the keys; the other rebindable action that
+/// had that key in a context they share gets this one's old key (a swap), so no key
+/// drives two things in one context.
+pub(crate) fn rebind(index: usize, key: Key) {
+    let Some(action) = ACTIONS.get(index).filter(|a| a.rebind) else { return };
+    let mut all = KEYS.write().unwrap_or_else(|e| e.into_inner());
+    let old = all[index];
+    if old == key {
+        return;
+    }
+    for (other, a) in ACTIONS.iter().enumerate() {
+        if other != index
+            && a.rebind
+            && all[other] == key
+            && a.contexts.iter().any(|c| action.contexts.contains(c))
+        {
+            all[other] = old;
+        }
+    }
+    all[index] = key;
+    let text = to_file(&all);
+    drop(all);
+    tracing::info!("mouse and keyboard: {} is now {}", action.id, key_name(key));
+    save(&text);
+}
+
+/// Every key back to the layout's own.
+pub(crate) fn reset() {
+    let mut all = KEYS.write().unwrap_or_else(|e| e.into_inner());
+    *all = ACTIONS.iter().map(|a| a.key).collect();
+    let text = to_file(&all);
+    drop(all);
+    save(&text);
+}
+
+static FILE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+fn file() -> MutexGuard<'static, Option<PathBuf>> {
+    FILE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Reads `pc_bindings.ini` (beside `settings`), and saves there from now on.
+pub(crate) fn load(settings: &Path) {
+    let path = settings.with_file_name("pc_bindings.ini");
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        let mut all = KEYS.write().unwrap_or_else(|e| e.into_inner());
+        let n = from_file(&text, &mut all);
+        tracing::info!("mouse and keyboard: {n} keys from {}", path.display());
+    }
+    *file() = Some(path);
+}
+
+fn save(text: &str) {
+    let Some(path) = file().clone() else { return };
+    if let Err(e) = std::fs::write(&path, text) {
+        tracing::warn!("mouse and keyboard: {} not written: {e}", path.display());
+    }
+}
+
+fn key_text(key: Key) -> String {
+    match key {
+        Key::Place(scan) => format!("place:{scan:#04x}"),
+        Key::Vk(vk) => format!("vk:{vk:#04x}"),
+    }
+}
+
+fn parse_key(text: &str) -> Option<Key> {
+    let (kind, n) = text.trim().split_once(':')?;
+    let n = u32::from_str_radix(n.trim().trim_start_matches("0x"), 16).ok()?;
+    match kind.trim() {
+        "place" => Some(Key::Place(n)),
+        "vk" => u8::try_from(n).ok().map(Key::Vk),
+        _ => None,
+    }
+}
+
+/// The keys that differ from the layout's own, one `id = key` a line.
+fn to_file(all: &[Key]) -> String {
+    let mut text = String::from("# PC layout keys changed in the Settings (larp-amd). Delete a line for the default.\n");
+    for (a, key) in ACTIONS.iter().zip(all) {
+        if a.rebind && *key != a.key {
+            text.push_str(&format!("{} = {}  # {}\n", a.id, key_text(*key), key_name(*key)));
+        }
+    }
+    text
+}
+
+/// Reads [`to_file`]'s lines into `all`; the number read.
+fn from_file(text: &str, all: &mut [Key]) -> usize {
+    let mut n = 0;
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or_default();
+        let Some((id, key)) = line.split_once('=') else { continue };
+        let Some(i) = ACTIONS.iter().position(|a| a.rebind && a.id == id.trim()) else { continue };
+        if let Some(key) = parse_key(key) {
+            all[i] = key;
+            n += 1;
+        }
+    }
+    n
 }
 
 /// The context each held key went down in: a key keeps its meaning until let go.
@@ -237,12 +429,16 @@ impl Latch {
 }
 
 /// The keys' pad in `now`'s context.
-pub(crate) fn pad(keys: &[KeyState], now: Context, latch: &mut Latch) -> PadState {
+pub(crate) fn pad(held: &[KeyState], now: Context, latch: &mut Latch) -> PadState {
+    let bound = keys();
     let mut pad = PadState::default();
     let (mut up, mut down, mut left, mut right) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-    for (key, context) in latch.update(keys, now) {
-        for &(_, out) in EVERYWHERE.iter().chain(only(context)).filter(|(bound, _)| is(*bound, key)) {
-            match out {
+    for (key, context) in latch.update(held, now) {
+        for (action, &bound_key) in ACTIONS.iter().zip(&bound) {
+            if !action.contexts.contains(&context) || !is(bound_key, key) {
+                continue;
+            }
+            match action.out {
                 Out::Button(bit) => pad.buttons |= bit,
                 Out::MoveUp => up = 1.0,
                 Out::MoveDown => down = 1.0,
@@ -258,32 +454,82 @@ pub(crate) fn pad(keys: &[KeyState], now: Context, latch: &mut Latch) -> PadStat
     pad
 }
 
-/// The key each prompt names (first choice first), for
-/// `larp_game::prompts::use_bound_keys`: virtual keys as `bindings.ini` gives them
-/// (letters as their US letter, the mouse buttons 1 and 2).
+/// A key as the prompts take it: a virtual key, a letter as its US letter.
+fn prompt_byte(key: Key) -> Option<u8> {
+    match key {
+        Key::Place(scan) => us_char(scan),
+        Key::Vk(vk) => Some(vk),
+    }
+}
+
+/// The pad control a prompt shows for an output.
+fn control_of(out: Out) -> Option<PadControl> {
+    Some(match out {
+        Out::Button(A) => PadControl::A,
+        Out::Button(B) => PadControl::B,
+        Out::Button(X) => PadControl::X,
+        Out::Button(Y) => PadControl::Y,
+        Out::Button(LEFT_SHOULDER) => PadControl::LeftShoulder,
+        Out::Button(RIGHT_SHOULDER) => PadControl::RightShoulder,
+        Out::Button(LEFT_STICK) => PadControl::LeftStick,
+        Out::Button(RIGHT_STICK) => PadControl::RightStick,
+        Out::Button(MENU) => PadControl::Menu,
+        Out::Button(VIEW) => PadControl::View,
+        Out::Button(UP) => PadControl::Up,
+        Out::Button(DOWN) => PadControl::Down,
+        Out::Button(LEFT) => PadControl::Left,
+        Out::Button(RIGHT) => PadControl::Right,
+        Out::MoveUp => PadControl::LeftStickUp,
+        Out::MoveDown => PadControl::LeftStickDown,
+        Out::MoveLeft => PadControl::LeftStickLeft,
+        Out::MoveRight => PadControl::LeftStickRight,
+        Out::Lt => PadControl::LeftTrigger,
+        Out::Rt => PadControl::RightTrigger,
+        Out::Button(_) => return None,
+    })
+}
+
+/// The keys each prompt names (first choice first), looked for in `order`'s contexts
+/// in turn, rebindable actions before fixed ones; the triggers are the mouse buttons
+/// (1 and 2) in play.
+fn prompt_keys_in(order: &[Context]) -> Vec<(PadControl, Vec<u8>)> {
+    let bound = keys();
+    let mut out: Vec<(PadControl, Vec<u8>)> = Vec::new();
+    let mut add = |control: PadControl, byte: u8| match out.iter_mut().find(|(c, _)| *c == control) {
+        Some((_, list)) => {
+            if !list.contains(&byte) {
+                list.push(byte);
+            }
+        }
+        None => out.push((control, vec![byte])),
+    };
+    if order.first() != Some(&Menu) {
+        add(PadControl::LeftTrigger, 2);
+        add(PadControl::RightTrigger, 1);
+    }
+    for &context in order {
+        for rebind in [true, false] {
+            for (action, &key) in ACTIONS.iter().zip(&bound) {
+                if action.rebind != rebind || !action.contexts.contains(&context) {
+                    continue;
+                }
+                if let (Some(control), Some(byte)) = (control_of(action.out), prompt_byte(key)) {
+                    add(control, byte);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The keys the prompts name in play: on foot's first, then driving's, flying's.
 pub(crate) fn prompt_keys() -> Vec<(PadControl, Vec<u8>)> {
-    vec![
-        (PadControl::A, vec![VK_RETURN, VK_SHIFT]),
-        (PadControl::B, vec![VK_BACK, b'R']),
-        (PadControl::X, vec![VK_SPACE]),
-        (PadControl::Y, vec![b'F', b'E']),
-        (PadControl::LeftShoulder, vec![VK_TAB]),
-        (PadControl::RightShoulder, vec![b'Q']),
-        (PadControl::LeftStick, vec![VK_CONTROL]),
-        (PadControl::RightStick, vec![b'C']),
-        (PadControl::Menu, vec![b'P', VK_ESCAPE]),
-        (PadControl::View, vec![b'V']),
-        (PadControl::Up, vec![VK_UP]),
-        (PadControl::Down, vec![VK_DOWN]),
-        (PadControl::Left, vec![VK_LEFT]),
-        (PadControl::Right, vec![VK_RIGHT]),
-        (PadControl::LeftTrigger, vec![2]),
-        (PadControl::RightTrigger, vec![1]),
-        (PadControl::LeftStickLeft, vec![b'A']),
-        (PadControl::LeftStickRight, vec![b'D']),
-        (PadControl::LeftStickDown, vec![b'S']),
-        (PadControl::LeftStickUp, vec![b'W']),
-    ]
+    prompt_keys_in(&[OnFoot, Driving, Flying, Menu])
+}
+
+/// The keys the prompts name on a menu.
+pub(crate) fn menu_prompt_keys() -> Vec<(PadControl, Vec<u8>)> {
+    prompt_keys_in(&[Menu, OnFoot])
 }
 
 #[cfg(test)]
@@ -302,86 +548,82 @@ mod tests {
         pad(keys, context, &mut Latch::default())
     }
 
-    const ALL: [Context; 4] = [Context::Menu, Context::OnFoot, Context::Driving, Context::Flying];
+    fn first(keys: &[(PadControl, Vec<u8>)], control: PadControl) -> u8 {
+        keys.iter().find(|(c, _)| *c == control).unwrap().1[0]
+    }
 
     #[test]
-    fn driving_space_is_the_handbrake_h_the_lights_e_the_horn() {
-        let keys = |k: KeyState| once(&[k], Context::Driving).buttons;
-        assert_eq!(keys(vk(VK_SPACE)), A);
-        assert_eq!(keys(place(0x23, b'H')), X);
-        assert_eq!(keys(place(0x12, b'E')), LEFT_STICK);
-        assert_eq!(keys(place(0x10, b'Q')), LEFT);
+    fn gta_keys_on_foot() {
+        let button = |k: KeyState| once(&[k], OnFoot).buttons;
+        assert_eq!(button(vk(0xA0)), A, "Shift sprints");
+        assert_eq!(button(vk(VK_SPACE)), X, "Space jumps");
+        assert_eq!(button(place(0x21, b'F')), Y, "F interacts");
+        assert_eq!(button(place(0x12, b'E')), 0, "E does nothing on foot");
+        assert_eq!(button(place(0x13, b'R')), B, "R melee");
+        assert_eq!(button(place(0x10, b'Q')), RIGHT_SHOULDER, "Q cover");
+        assert_eq!(button(vk(0xA2)), LEFT_STICK, "Ctrl crouches");
+        assert_eq!(button(vk(VK_TAB)), LEFT_SHOULDER, "Tab weapon wheel");
+        assert_eq!(button(place(0x32, b'M')), VIEW, "M map");
+        assert_eq!(button(place(0x2F, b'V')), 0, "V does nothing");
+        assert_eq!(button(vk(VK_UP)), UP, "Up the phone");
+        assert_eq!(button(vk(VK_ESCAPE)), MENU, "Esc pauses");
+    }
+
+    #[test]
+    fn driving_space_handbrake_h_lights_e_horn_f_exits() {
+        let button = |k: KeyState| once(&[k], Driving).buttons;
+        assert_eq!(button(vk(VK_SPACE)), A);
+        assert_eq!(button(place(0x23, b'H')), X);
+        assert_eq!(button(place(0x12, b'E')), LEFT_STICK);
+        assert_eq!(button(place(0x21, b'F')), Y);
+        assert_eq!(button(place(0x10, b'Q')), LEFT);
+        let w = once(&[place(0x11, b'W'), vk(0xA0)], Driving);
+        assert_eq!((w.right_trigger, w.left_y, w.buttons), (1.0, 1.0, 0));
+        assert_eq!(once(&[place(0x1F, b'S')], Driving).left_trigger, 1.0);
     }
 
     #[test]
     fn flying_w_and_s_throttle_a_and_d_yaw_the_numpad_steers() {
-        let w = once(&[place(0x11, b'W')], Context::Flying);
+        let w = once(&[place(0x11, b'W')], Flying);
         assert_eq!((w.right_trigger, w.left_y), (1.0, 0.0));
-        assert_eq!(once(&[place(0x1E, b'A')], Context::Flying).buttons, X);
-        assert_eq!(once(&[place(0x20, b'D')], Context::Flying).buttons, B);
-        let pitch = once(&[vk(VK_NUMPAD8), vk(VK_NUMPAD4)], Context::Flying);
+        assert_eq!(once(&[place(0x1E, b'A')], Flying).buttons, X);
+        assert_eq!(once(&[place(0x20, b'D')], Flying).buttons, B);
+        let pitch = once(&[vk(VK_NUMPAD8), vk(VK_NUMPAD4)], Flying);
         assert_eq!((pitch.left_y, pitch.left_x), (1.0, -1.0));
-        assert_eq!(once(&[place(0x22, b'G')], Context::Flying).buttons, LEFT_STICK);
+        assert_eq!(once(&[place(0x22, b'G')], Flying).buttons, LEFT_STICK);
     }
 
     #[test]
-    fn shift_sprints_on_foot_and_does_not_confirm_on_a_menu() {
-        assert_eq!(once(&[vk(0xA0)], Context::OnFoot).buttons, A);
-        assert_eq!(once(&[vk(0xA0)], Context::Menu), PadState::default());
-    }
-
-    #[test]
-    fn enter_and_backspace_are_a_and_b_everywhere() {
-        for context in ALL {
-            assert_eq!(once(&[vk(VK_RETURN)], context).buttons, A);
-            assert_eq!(once(&[vk(VK_BACK)], context).buttons, B);
-        }
-    }
-
-    #[test]
-    fn r_and_e_do_nothing_on_a_menu() {
-        let keys = [place(0x13, b'R'), place(0x12, b'E')];
-        assert_eq!(once(&keys, Context::Menu), PadState::default());
-        assert_eq!(once(&keys, Context::OnFoot).buttons, B | Y);
-    }
-
-    #[test]
-    fn esc_pauses_in_play_and_backs_out_of_a_menu() {
-        assert_eq!(once(&[vk(VK_ESCAPE)], Context::OnFoot).buttons, MENU);
-        assert_eq!(once(&[vk(VK_ESCAPE)], Context::Menu).buttons, B);
+    fn menus_enter_esc_and_q_e_for_the_tabs() {
+        let button = |k: KeyState| once(&[k], Menu).buttons;
+        assert_eq!(button(vk(VK_RETURN)), A);
+        assert_eq!(button(vk(VK_ESCAPE)), B);
+        assert_eq!(button(vk(VK_BACK)), B);
+        assert_eq!(button(place(0x10, b'Q')), LEFT_SHOULDER);
+        assert_eq!(button(place(0x12, b'E')), RIGHT_SHOULDER);
+        assert_eq!(button(vk(VK_TAB)), 0, "Tab does not switch tabs");
+        assert_eq!(button(vk(0xA0)), 0, "Shift does not confirm");
+        assert_eq!(button(place(0x13, b'R')), 0, "R does not back out");
     }
 
     #[test]
     fn a_held_key_keeps_the_context_it_went_down_in() {
         let mut latch = Latch::default();
         let esc = [vk(VK_ESCAPE)];
-        assert_eq!(pad(&esc, Context::OnFoot, &mut latch).buttons, MENU);
-        // The pause menu opened under the held Esc: still the pause button, not back.
-        assert_eq!(pad(&esc, Context::Menu, &mut latch).buttons, MENU);
-        // Let go and pressed again on the menu: back.
-        assert_eq!(pad(&[], Context::Menu, &mut latch), PadState::default());
-        assert_eq!(pad(&esc, Context::Menu, &mut latch).buttons, B);
-    }
-
-    #[test]
-    fn driving_w_and_s_are_the_triggers_and_shift_leans() {
-        let w = place(0x11, b'W');
-        let on_foot = once(&[w], Context::OnFoot);
-        assert_eq!((on_foot.left_y, on_foot.right_trigger), (1.0, 0.0));
-        let driving = once(&[w, vk(0xA0)], Context::Driving);
-        assert_eq!((driving.left_y, driving.right_trigger, driving.buttons), (1.0, 1.0, 0));
-        assert_eq!(once(&[place(0x1F, b'S')], Context::Driving).left_trigger, 1.0);
+        assert_eq!(pad(&esc, OnFoot, &mut latch).buttons, MENU);
+        assert_eq!(pad(&esc, Menu, &mut latch).buttons, MENU);
+        assert_eq!(pad(&[], Menu, &mut latch), PadState::default());
+        assert_eq!(pad(&esc, Menu, &mut latch).buttons, B);
     }
 
     #[test]
     fn no_key_drives_two_things_in_one_context() {
-        for context in ALL {
-            let all: Vec<_> = EVERYWHERE.iter().chain(only(context)).collect();
-            for (i, (key, _)) in all.iter().enumerate() {
-                assert!(
-                    all[i + 1..].iter().all(|(other, _)| other != key),
-                    "{key:?} bound twice in {context:?}"
-                );
+        for &context in ALL {
+            let here: Vec<_> = ACTIONS.iter().filter(|a| a.contexts.contains(&context)).collect();
+            for (i, a) in here.iter().enumerate() {
+                for other in &here[i + 1..] {
+                    assert!(a.key != other.key, "{} and {} share {:?} in {context:?}", a.id, other.id, a.key);
+                }
             }
         }
     }
@@ -389,32 +631,43 @@ mod tests {
     #[test]
     fn letters_go_by_their_place() {
         // AZERTY: the key printed Z sits at the US W place and moves forward.
-        assert_eq!(once(&[place(0x11, b'Z')], Context::OnFoot).left_y, 1.0);
-        // The key printed A on AZERTY sits at the US Q place: cover, not left.
-        let q = once(&[place(0x10, b'A')], Context::OnFoot);
+        assert_eq!(once(&[place(0x11, b'Z')], OnFoot).left_y, 1.0);
+        let q = once(&[place(0x10, b'A')], OnFoot);
         assert_eq!((q.buttons, q.left_x), (RIGHT_SHOULDER, 0.0));
     }
 
     #[test]
-    fn every_prompt_key_drives_its_control_on_foot() {
-        // The first key each prompt names presses that control on foot.
-        let letter_place = |l: u8| match l {
-            b'R' => 0x13, b'F' => 0x21, b'Q' => 0x10, b'C' => 0x2E, b'P' => 0x19,
-            b'V' => 0x2F, b'E' => 0x12, b'A' => 0x1E, b'D' => 0x20, b'S' => 0x1F, b'W' => 0x11,
-            _ => 0,
-        };
-        let expect = [
-            (PadControl::A, A), (PadControl::B, B), (PadControl::X, X), (PadControl::Y, Y),
-            (PadControl::LeftShoulder, LEFT_SHOULDER), (PadControl::RightShoulder, RIGHT_SHOULDER),
-            (PadControl::LeftStick, LEFT_STICK), (PadControl::RightStick, RIGHT_STICK),
-            (PadControl::Menu, MENU), (PadControl::View, VIEW), (PadControl::Up, UP),
-            (PadControl::Down, DOWN), (PadControl::Left, LEFT), (PadControl::Right, RIGHT),
-        ];
-        let keys = prompt_keys();
-        for (control, bit) in expect {
-            let first = keys.iter().find(|(c, _)| *c == control).unwrap().1[0];
-            let key = if first.is_ascii_uppercase() { place(letter_place(first), first) } else { vk(first) };
-            assert_eq!(once(&[key], Context::OnFoot).buttons, bit, "{control:?}");
-        }
+    fn prompts_name_the_play_keys_in_play_and_the_menu_keys_on_menus() {
+        let play = prompt_keys();
+        assert_eq!(first(&play, PadControl::A), VK_SHIFT);
+        assert_eq!(first(&play, PadControl::B), b'R');
+        assert_eq!(first(&play, PadControl::Y), b'F');
+        assert_eq!(first(&play, PadControl::LeftShoulder), VK_TAB);
+        assert_eq!(first(&play, PadControl::RightShoulder), b'Q');
+        assert_eq!(first(&play, PadControl::View), b'M');
+        assert_eq!(first(&play, PadControl::RightTrigger), 1);
+        let menu = menu_prompt_keys();
+        assert_eq!(first(&menu, PadControl::A), VK_RETURN);
+        assert_eq!(first(&menu, PadControl::B), VK_ESCAPE);
+        assert_eq!(first(&menu, PadControl::LeftShoulder), b'Q');
+        assert_eq!(first(&menu, PadControl::RightShoulder), b'E');
+        assert_eq!(first(&menu, PadControl::Y), b'F');
+    }
+
+    #[test]
+    fn rebinding_round_trips_the_file() {
+        let mut all: Vec<Key> = ACTIONS.iter().map(|a| a.key).collect();
+        let jump = ACTIONS.iter().position(|a| a.id == "jump").unwrap();
+        all[jump] = Key::Place(0x2D); // X
+        let text = to_file(&all);
+        assert!(text.contains("jump = place:0x2d"), "{text}");
+        let mut back: Vec<Key> = ACTIONS.iter().map(|a| a.key).collect();
+        assert_eq!(from_file(&text, &mut back), 1);
+        assert_eq!(back[jump], Key::Place(0x2D));
+        assert_eq!(parse_key("vk:0x10"), Some(Key::Vk(VK_SHIFT)));
+        assert_eq!(key_name(Key::Place(0x21)), "F");
+        assert_eq!(key_name(Key::Vk(0x70)), "F1");
+        assert_eq!(key_of(&place(0x21, b'F')), Key::Place(0x21));
+        assert_eq!(key_of(&vk(0xA1)), Key::Vk(VK_SHIFT));
     }
 }

@@ -83,14 +83,13 @@ static DIRECT: AtomicBool = AtomicBool::new(true);
 static BINDINGS_ONLY: LazyLock<bool> = LazyLock::new(|| var_is("LARP_BINDINGS_ONLY", "1"));
 /// `LARP_MNK_LAYOUT=pc`: the keys by what is on the screen (`super::pclayout`), in place of
 /// Darner's table and `bindings.ini`.
-/// Also the settings' `mnk_layout`.
-static PC_LAYOUT: LazyLock<AtomicBool> = LazyLock::new(|| {
-    let on = std::env::var("LARP_MNK_LAYOUT").is_ok_and(|v| v.trim().eq_ignore_ascii_case("pc"));
-    if on {
-        tracing::info!("mouse and keyboard: PC layout (LARP_MNK_LAYOUT=pc), bindings.ini not used");
-    }
-    AtomicBool::new(on)
-});
+/// The PC layout (`super::pclayout`), the default; the settings' `mnk_layout`, or
+/// `LARP_MNK_LAYOUT=darner` for Darner's table and `bindings.ini`.
+static PC_LAYOUT: LazyLock<AtomicBool> = LazyLock::new(|| AtomicBool::new(env_pc_layout()));
+
+fn env_pc_layout() -> bool {
+    !std::env::var("LARP_MNK_LAYOUT").is_ok_and(|v| v.trim().eq_ignore_ascii_case("darner"))
+}
 static PC_LATCH: LazyLock<Mutex<pclayout::Latch>> = LazyLock::new(Default::default);
 static MOUSE_SENS_BITS: LazyLock<AtomicU32> = LazyLock::new(|| {
     let sens = var_f32("LARP_MOUSE_SENS")
@@ -131,7 +130,7 @@ pub fn set_knob(knob: MnkKnob, value: Option<f64>) {
         MnkKnob::Layout => {
             let pc = match value {
                 Some(v) => v >= 0.5,
-                None => std::env::var("LARP_MNK_LAYOUT").is_ok_and(|v| v.trim().eq_ignore_ascii_case("pc")),
+                None => env_pc_layout(),
             };
             if PC_LAYOUT.swap(pc, Ordering::Relaxed) != pc {
                 *lock(&PC_LATCH) = Default::default();
@@ -515,6 +514,97 @@ pub fn prompt_keys() -> Option<Vec<(PadControl, Vec<u8>)>> {
     }
     enabled().then(|| bound_controls(&BINDINGS))
 }
+
+/// The keys the prompts name on a menu, for the PC layout (`None` for Darner's,
+/// whose keys are the same everywhere).
+pub fn menu_prompt_keys() -> Option<Vec<(PadControl, Vec<u8>)>> {
+    (enabled() && pc_layout()).then(pclayout::menu_prompt_keys)
+}
+
+/// A menu, pause screen or the F10 menu is open (the keys' menu context).
+pub fn in_menu() -> bool {
+    mousehook::is_menu_or_paused() || crate::settings::is_open()
+}
+
+/// Reads the PC layout's changed keys (`pc_bindings.ini` beside `settings`).
+pub fn load_bindings(settings: &std::path::Path) {
+    pclayout::load(settings);
+}
+
+/// One rebindable key of the PC layout, for the Settings rows.
+pub struct BindingRow {
+    /// Its index, for [`binding_key_name`] and [`start_rebind`].
+    pub index: usize,
+    pub label: &'static str,
+    /// The context it is under: `ON FOOT`, `DRIVING`, `FLYING` or `MENUS`.
+    pub group: &'static str,
+}
+
+/// The PC layout's rebindable keys.
+pub fn binding_rows() -> Vec<BindingRow> {
+    pclayout::ACTIONS
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| a.rebind)
+        .map(|(index, a)| BindingRow { index, label: a.label, group: pclayout::group_of(a) })
+        .collect()
+}
+
+/// The name of the key a binding has now, or `press a key` while it waits for one.
+pub fn binding_key_name(index: usize) -> String {
+    if REBINDING.load(Ordering::Relaxed) == index + 1 {
+        return "press a key (Esc cancels)".to_owned();
+    }
+    pclayout::action_key(index).map(pclayout::key_name).unwrap_or_default()
+}
+
+/// The next key pressed (once every key is up) becomes binding `index`'s; Esc keeps
+/// the one it had. The keys drive nothing meanwhile.
+pub fn start_rebind(index: usize) {
+    REBIND_ARMED.store(false, Ordering::Relaxed);
+    REBINDING.store(index + 1, Ordering::Relaxed);
+}
+
+/// Whether a binding waits for its key.
+pub fn rebinding() -> bool {
+    REBINDING.load(Ordering::Relaxed) != 0
+}
+
+/// Every PC layout key back to its default.
+pub fn reset_bindings() {
+    pclayout::reset();
+}
+
+/// The binding waiting for a key, plus one (0 none).
+static REBINDING: AtomicUsize = AtomicUsize::new(0);
+/// Every key has been up since the wait began (so the Enter that began it is not taken).
+static REBIND_ARMED: AtomicBool = AtomicBool::new(false);
+
+/// While a binding waits: the key that comes down takes it. Whether it waits.
+fn take_rebind_key(keys: &[KeyState]) -> bool {
+    let waiting = REBINDING.load(Ordering::Relaxed);
+    if waiting == 0 {
+        return false;
+    }
+    if !REBIND_ARMED.load(Ordering::Relaxed) {
+        if keys.is_empty() {
+            REBIND_ARMED.store(true, Ordering::Relaxed);
+        }
+        return true;
+    }
+    let Some(key) = keys.first() else { return true };
+    if key.virtual_key != 0x1B {
+        pclayout::rebind(waiting - 1, pclayout::key_of(key));
+    }
+    REBINDING.store(0, Ordering::Relaxed);
+    // The key that was taken is held: it must not also act in the menu.
+    *lock(&PC_LATCH) = Default::default();
+    REBIND_HELD.store(true, Ordering::Relaxed);
+    true
+}
+
+/// A key was just taken for a binding: nothing drives the pad until every key is up.
+static REBIND_HELD: AtomicBool = AtomicBool::new(false);
 
 /// [`prompt_keys`] for one set of bindings.
 fn bound_controls(b: &Bindings) -> Vec<(PadControl, Vec<u8>)> {
@@ -987,7 +1077,16 @@ fn mouse_pad(seat: VehicleSeat) -> PadState {
 /// One poll's stand-in pad from the keys and the mouse; also takes the mouse
 /// or lets it go for what is on the screen.
 pub(super) fn pad(keys: &[KeyState]) -> PadState {
-    let in_menu = mousehook::is_menu_or_paused() || crate::settings::is_open();
+    if take_rebind_key(keys) {
+        return PadState::default();
+    }
+    if REBIND_HELD.load(Ordering::Relaxed) {
+        if !keys.is_empty() {
+            return PadState::default();
+        }
+        REBIND_HELD.store(false, Ordering::Relaxed);
+    }
+    let in_menu = in_menu();
     apply_capture(USER_WANTS.load(Ordering::Relaxed) && focused() && !in_menu);
     let seat = mousehook::vehicle_seat();
     mousehook::trace_hud();

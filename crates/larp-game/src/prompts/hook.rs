@@ -125,6 +125,7 @@ fn choice_code(style: Option<Style>) -> u8 {
         None => 0,
         Some(Style::KeyCaps) => 1,
         Some(Style::PlayStation) => 2,
+        Some(Style::KeyCapsMenu) => 3,
     }
 }
 
@@ -136,6 +137,7 @@ fn log_choice(style: Option<Style>) {
     match style {
         None => tracing::info!("prompts: the title loads the icon movie with its Xbox pictures"),
         Some(Style::KeyCaps) => tracing::info!("prompts: the title loads the icon movie with key caps"),
+        Some(Style::KeyCapsMenu) => tracing::info!("prompts: the title loads the icon movie with a menu's key caps"),
         Some(Style::PlayStation) => {
             tracing::info!("prompts: the title loads the icon movie with PlayStation symbols");
         }
@@ -445,6 +447,10 @@ fn redrawn(
                     bytes = redrawn.len(),
                     "prompts: key caps drawn into the icon movie"
                 ),
+                Style::KeyCapsMenu => tracing::info!(
+                    bytes = redrawn.len(),
+                    "prompts: a menu's key caps drawn into the icon movie"
+                ),
                 Style::PlayStation => tracing::info!(
                     bytes = redrawn.len(),
                     "prompts: PlayStation symbols drawn into the icon movie"
@@ -655,13 +661,14 @@ extern "system" fn movie_address(this: *mut c_void, out: *mut UiString, location
 
 /// Which icon numbers each look ([`look_index`]) is exported under in every
 /// icon movie served, as bits; none until one is made.
-static EXPORTED: [AtomicU64; 3] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+static EXPORTED: [AtomicU64; 4] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
 
 fn look_index(style: Option<Style>) -> usize {
     match style {
         None => 0,
         Some(Style::KeyCaps) => 1,
         Some(Style::PlayStation) => 2,
+        Some(Style::KeyCapsMenu) => 3,
     }
 }
 
@@ -929,6 +936,7 @@ mod tests {
             None => 0,
             Some(Style::KeyCaps) => 1,
             Some(Style::PlayStation) => 2,
+            Some(Style::KeyCapsMenu) => 3,
         };
         WANTED.store(code, Ordering::Relaxed);
     }
@@ -1011,7 +1019,8 @@ mod tests {
         // is looked up as its live class, which shows the look picked now:
         // the probe the live icons ask each frame names that look's marker.
         let exported = EXPORTED.each_ref().map(|look| look.load(Ordering::Relaxed));
-        assert!(exported.iter().all(|&numbers| numbers != 0), "{exported:x?}");
+        // The menu look is not among the test's styles.
+        assert!(exported[..3].iter().all(|&numbers| numbers != 0), "{exported:x?}");
         let number = exported[1].trailing_zeros();
         let class = [ICON_CLASS, number.to_string().as_bytes()].concat();
         let live = icon_class(LIVE_PLATFORM, number);

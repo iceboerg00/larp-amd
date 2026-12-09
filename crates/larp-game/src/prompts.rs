@@ -34,6 +34,9 @@ mod playstation;
 pub enum Style {
     /// Key caps of the keys the keyboard's stand-in gamepad binds.
     KeyCaps,
+    /// Key caps of the keys it binds on a menu ([`use_menu_keys`]), shown while
+    /// one is open.
+    KeyCapsMenu,
     /// A PlayStation pad's symbols, in the title's own button frames.
     PlayStation,
 }
@@ -51,6 +54,7 @@ impl Style {
     ) -> Result<Vec<u8>, Refusal> {
         match self {
             Self::KeyCaps => key_caps(movie, glyph),
+            Self::KeyCapsMenu => key_caps_with(MENU_KEYS.get().map(Vec::as_slice), movie, glyph),
             Self::PlayStation => playstation::playstation(movie, glyph),
         }
     }
@@ -255,8 +259,23 @@ pub fn use_bound_keys(keys: Vec<(PadControl, Vec<u8>)>) -> bool {
     BOUND_KEYS.set(keys).is_ok()
 }
 
+#[cfg(test)]
 fn input_labels(controls: &[PadControl]) -> Option<Vec<&'static str>> {
     labels_for(BOUND_KEYS.get().map(Vec::as_slice), controls)
+}
+
+/// The keys the prompts name on a menu ([`Style::KeyCapsMenu`]).
+static MENU_KEYS: OnceLock<Vec<(PadControl, Vec<u8>)>> = OnceLock::new();
+
+/// Has the menu look show `keys`; called before the hook is placed. `false`
+/// when given already.
+pub fn use_menu_keys(keys: Vec<(PadControl, Vec<u8>)>) -> bool {
+    MENU_KEYS.set(keys).is_ok()
+}
+
+/// Whether a menu look was given ([`use_menu_keys`]).
+pub fn has_menu_keys() -> bool {
+    MENU_KEYS.get().is_some()
 }
 
 /// [`input_labels`] with the bound keys given: with them, a control shows
@@ -509,6 +528,16 @@ pub(crate) fn key_caps(
     movie: &[u8],
     glyph: &dyn Fn(char) -> Option<Glyph>,
 ) -> Result<Vec<u8>, Refusal> {
+    key_caps_with(BOUND_KEYS.get().map(Vec::as_slice), movie, glyph)
+}
+
+/// [`key_caps`] with the keys given (`None`: the stand-in pad's).
+fn key_caps_with(
+    bound: Option<&[(PadControl, Vec<u8>)]>,
+    movie: &[u8],
+    glyph: &dyn Fn(char) -> Option<Glyph>,
+) -> Result<Vec<u8>, Refusal> {
+    let input_labels = |controls: &[PadControl]| labels_for(bound, controls);
     let Icons { movie, icons } = read_icons(movie)?;
     // The font is asked for each character once.
     let mut asked = HashSet::new();
@@ -563,12 +592,14 @@ pub(crate) fn alternate_platform(style: Option<Style>) -> &'static [u8] {
     match style {
         None => b"platform_xbox",
         Some(Style::KeyCaps) => b"platform_keys",
+        Some(Style::KeyCapsMenu) => b"platform_kmnu",
         Some(Style::PlayStation) => b"platform_ps5x",
     }
 }
 
 /// The looks in the order of [`LOOK_MARKERS`].
-pub(crate) const LOOKS: [Option<Style>; 3] = [None, Some(Style::KeyCaps), Some(Style::PlayStation)];
+pub(crate) const LOOKS: [Option<Style>; 4] =
+    [None, Some(Style::KeyCaps), Some(Style::PlayStation), Some(Style::KeyCapsMenu)];
 
 /// The package prefix of the live icon classes, which show every look and
 /// keep showing the one picked now.
@@ -579,7 +610,7 @@ pub(crate) const LIVE_PLATFORM: &[u8] = b"platform_live";
 pub(crate) const LOOK_PROBE: &[u8] = b"larp_look.Current";
 
 /// One empty class per look of [`LOOKS`], for the probe to answer with.
-pub(crate) const LOOK_MARKERS: [&[u8]; 3] = [b"larp_look.L0", b"larp_look.L1", b"larp_look.L2"];
+pub(crate) const LOOK_MARKERS: [&[u8]; 4] = [b"larp_look.L0", b"larp_look.L1", b"larp_look.L2", b"larp_look.L3"];
 
 /// The base of the live icon classes.
 const LIVE_BASE: &[u8] = b"larp_live.LiveIcon";
@@ -605,7 +636,7 @@ pub(crate) struct Exported {
 /// of that icon in each look (`classes`: the class of each look of
 /// [`LOOKS`]) and show the one whose marker the probe answers with, frame
 /// by frame.
-fn live_classes(abc: &mut Abc, numbers: &[(u32, [Vec<u8>; 3])]) -> Option<()> {
+fn live_classes(abc: &mut Abc, numbers: &[(u32, [Vec<u8>; 4])]) -> Option<()> {
     let object = abc.ancestry(&SPRITE_ASSET_ANCESTRY[..1]);
     let sprite = abc.ancestry(&SPRITE_ASSET_ANCESTRY[..6]);
     let markers: Vec<u32> = LOOK_MARKERS
@@ -622,7 +653,12 @@ fn live_classes(abc: &mut Abc, numbers: &[(u32, [Vec<u8>; 3])]) -> Option<()> {
         abc.class(marker, &object, constructor, &[], Vec::new())?;
     }
     let base = abc.class_name(LIVE_BASE)?;
-    let slots = [abc.qname(b"", b"larpLook0"), abc.qname(b"", b"larpLook1"), abc.qname(b"", b"larpLook2")];
+    let slots = [
+        abc.qname(b"", b"larpLook0"),
+        abc.qname(b"", b"larpLook1"),
+        abc.qname(b"", b"larpLook2"),
+        abc.qname(b"", b"larpLook3"),
+    ];
     let frame = abc.qname(b"", b"larpFrame");
     let add_child = abc.qname(b"", b"addChild");
     let add_listener = abc.qname(b"", b"addEventListener");
@@ -657,9 +693,9 @@ fn live_classes(abc: &mut Abc, numbers: &[(u32, [Vec<u8>; 3])]) -> Option<()> {
         .callpropvoid(frame, 1)
         .returnvoid();
     let constructor = Body {
-        parameters: 3,
+        parameters: 4,
         max_stack: 8,
-        locals: 4,
+        locals: 5,
         code,
     };
     // larpFrame(event): the look picked now is the marker the probe gives;
@@ -673,7 +709,7 @@ fn live_classes(abc: &mut Abc, numbers: &[(u32, [Vec<u8>; 3])]) -> Option<()> {
         .pushstring(probe)
         .callproperty(get_definition, 1)
         .setlocal(2);
-    for look in 1..3 {
+    for look in 1..LOOK_MARKERS.len() {
         code = code
             .getlocal(0)
             .getproperty(slots[look])
@@ -682,21 +718,14 @@ fn live_classes(abc: &mut Abc, numbers: &[(u32, [Vec<u8>; 3])]) -> Option<()> {
             .strictequals()
             .setproperty(visible);
     }
-    code = code
-        .getlocal(0)
-        .getproperty(slots[0])
-        .getlocal(2)
-        .getlex(markers[1])
-        .strictequals()
-        .not()
-        .getlocal(2)
-        .getlex(markers[2])
-        .strictequals()
-        .not()
-        .bitand()
-        .convert_b()
-        .setproperty(visible)
-        .returnvoid();
+    code = code.getlocal(0).getproperty(slots[0]);
+    for look in 1..LOOK_MARKERS.len() {
+        code = code.getlocal(2).getlex(markers[look]).strictequals().not();
+        if look > 1 {
+            code = code.bitand();
+        }
+    }
+    code = code.convert_b().setproperty(visible).returnvoid();
     let on_frame = Body {
         parameters: 1,
         max_stack: 6,
@@ -714,10 +743,10 @@ fn live_classes(abc: &mut Abc, numbers: &[(u32, [Vec<u8>; 3])]) -> Option<()> {
             let class = abc.class_name(class)?;
             code = code.getlex(class);
         }
-        code = code.constructsuper(3).returnvoid();
+        code = code.constructsuper(4).returnvoid();
         let constructor = Body {
             parameters: 0,
-            max_stack: 4,
+            max_stack: 6,
             locals: 1,
             code,
         };
@@ -778,7 +807,7 @@ pub(crate) fn with_alternates(
     // A live class for each icon some look has; a look without it shows the
     // first look that has it.
     let any = exported.iter().fold(0, |all, look| all | look.numbers);
-    let live: Vec<(u32, [Vec<u8>; 3])> = (0..u64::BITS)
+    let live: Vec<(u32, [Vec<u8>; 4])> = (0..u64::BITS)
         .filter(|number| any & (1 << number) != 0)
         .map(|number| {
             let first = exported
@@ -1447,7 +1476,7 @@ mod tests {
 pub enum InputStyle { Xbox, KeyCaps, PlayStation }
 static LAST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(255);
 pub fn follow_input(initial: Option<Style>) {
-    let code = match initial { None => 0, Some(Style::KeyCaps) => 1, Some(Style::PlayStation) => 2 };
+    let code = match initial { None => 0, Some(Style::KeyCaps | Style::KeyCapsMenu) => 1, Some(Style::PlayStation) => 2 };
     LAST.store(code,std::sync::atomic::Ordering::Release);
 }
 pub fn follows_input() -> bool { LAST.load(std::sync::atomic::Ordering::Acquire)!=255 }
