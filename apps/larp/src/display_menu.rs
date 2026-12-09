@@ -264,6 +264,8 @@ fn native_text(hash: u32) -> Option<String> {
 
 /// The template of the Control Scheme tab's rows that carry no value (the item dump:
 /// class 0x061C6460, no inner object): tried for rows that are only pressed.
+/// The Control Scheme tab's switch-free row: pressing it does not reach the row.
+#[allow(dead_code)]
 const BUTTON_ROW_TEMPLATE: u32 = 0x9933_7444;
 
 /// The UI template binding rows use: the toggle's (with its switch), or one set in
@@ -1062,17 +1064,11 @@ unsafe fn build_item(base: usize, meta: &DisplayMenu, spec: &ItemSpec) -> Option
             }
             WidgetKind::Binding => {
                 ((addr + 0x00) as *mut usize).write(std::ptr::addr_of!(CUSTOM_BIND_MAIN_VT) as usize);
-                // The reset row tries the title's button-like row (Control Scheme's),
-                // which may draw no switch; the key rows keep the toggle's until it is
-                // seen to work (`LARP_BIND_ROW_TEMPLATE` tries it on them too).
-                let template = if spec.binding == Some(Binding::Reset) {
-                    std::env::var("LARP_RESET_ROW_TEMPLATE")
-                        .ok()
-                        .and_then(|v| u32::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok())
-                        .unwrap_or(BUTTON_ROW_TEMPLATE)
-                } else {
-                    bind_row_template(meta.toggle_type_hash)
-                };
+                // The toggle's row: its press reaches `on_custom_binding`. The
+                // Control Scheme tab's switch-free row (`BUTTON_ROW_TEMPLATE`) draws
+                // no switch, but its press is handled by that page, not the row, so
+                // a row of ours there cannot be pressed (tried on the reset row).
+                let template = bind_row_template(meta.toggle_type_hash);
                 ((addr + 0x34) as *mut u32).write(template);
                 ((addr + 0x60) as *mut usize).write(std::ptr::addr_of!(CUSTOM_BIND_INNER_VT) as usize);
                 ((addr + 0x68) as *mut u8).write(0);
