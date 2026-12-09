@@ -1270,6 +1270,7 @@ unsafe extern "C" fn hook_load_category(list: *mut c_void, tab_id: *const u32) {
         if added > 0 {
             tracing::info!("display_menu: {added} larp rows added to tab {tid:#010x}");
             note(&format!("tab {tid:#010x}: {added} larp rows added"));
+            note(&larp_hle::menupointer::status());
             let count_fn: CountVisibleRowsFn =
                 std::mem::transmute(st.base + st.meta.count_visible_rows);
             let set_rows_fn: SetRowCountFn = std::mem::transmute(st.base + st.meta.set_row_count);

@@ -1900,6 +1900,29 @@ pub(crate) fn wants_clicks() -> bool {
     menu_on()
 }
 
+/// What `install` did (for the host's own log lines).
+pub(super) static INSTALL_RESULT: Mutex<&'static str> = Mutex::new("install not called");
+
+/// One line on the pointer's state, for the host's logs (`display_menu.txt`).
+pub fn status() -> String {
+    format!(
+        "menu pointer: {} | installed {} mode_on {} in_menu {} mnk_on {} captured {} map {} f10 {} frame_updates {} has_menu {} accepted {} wheel_pages {} wheel_steps {}",
+        *INSTALL_RESULT.lock().unwrap_or_else(|e| e.into_inner()),
+        BASE.load(Ordering::Relaxed) != 0,
+        *MODE == Mode::On,
+        crate::modules::gameinput::mnk::in_menu(),
+        crate::modules::gameinput::mnk::enabled(),
+        crate::modules::gameinput::mnk::mouse_captured(),
+        crate::mapmouse::is_map_active(),
+        crate::settings::is_open(),
+        FRAME_UPDATES.load(Ordering::Relaxed),
+        menu_on(),
+        ACCEPTED.load(Ordering::Relaxed),
+        WHEEL_PAGE_SCROLLS.load(Ordering::Relaxed),
+        WHEEL_LIST_STEPS.load(Ordering::Relaxed),
+    )
+}
+
 /// One line on why the pointer does or does not have the menu (for `logs/menu_pointer.txt`).
 pub(crate) fn note_state(what: &str) {
     wheel_note(&format!(
@@ -2233,6 +2256,7 @@ pub unsafe fn install(base: usize) {
     unsafe {
         if *MODE == Mode::Off {
             wheel_note("install: off (LARP_MENU_POINTER=0)");
+            *INSTALL_RESULT.lock().unwrap_or_else(|e| e.into_inner()) = "off (LARP_MENU_POINTER=0)";
             return;
         }
         let size = image_size(base);
@@ -2287,12 +2311,14 @@ pub unsafe fn install(base: usize) {
             && bytes_match(base, FOCUSED_WIDGET, &FOCUSED_WIDGET_CODE);
         let Some(sections) = sections_of(base) else {
             wheel_note(concat!("install: ", "menu pointer: the title's .text/.rdata not found: no mouse on the menus' items"));
+            *INSTALL_RESULT.lock().unwrap_or_else(|e| e.into_inner()) = "menu pointer: the title's .text/.rdata not found: no mouse on the menus' items";
             tracing::warn!("menu pointer: the title's .text/.rdata not found: no mouse on the menus' items");
             return;
         };
         // The widget class's own IsA must have the shape our class test relies on.
         if !code_ok || NAV_VTABLE + 0x100 > size || !isa_shaped(&sections, (base + WIDGET_ISA) as u64) {
             wheel_note(concat!("install: ", "menu pointer: not build 1.0.2.1's code: no mouse on the menus' items"));
+            *INSTALL_RESULT.lock().unwrap_or_else(|e| e.into_inner()) = "menu pointer: not build 1.0.2.1's code: no mouse on the menus' items";
             tracing::warn!("menu pointer: not build 1.0.2.1's code: no mouse on the menus' items");
             return;
         }
@@ -2362,6 +2388,7 @@ pub unsafe fn install(base: usize) {
         let page = VirtualAlloc(std::ptr::null(), bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) as usize;
         if page == 0 {
             wheel_note(concat!("install: ", "menu pointer: no memory for the thunks: no mouse on the menus' items"));
+            *INSTALL_RESULT.lock().unwrap_or_else(|e| e.into_inner()) = "menu pointer: no memory for the thunks: no mouse on the menus' items";
             tracing::warn!("menu pointer: no memory for the thunks: no mouse on the menus' items");
             return;
         }
@@ -2373,6 +2400,7 @@ pub unsafe fn install(base: usize) {
         // SAFETY: our allocation.
         if VirtualProtect(page as _, bytes, PAGE_EXECUTE_READ, &mut old) == 0 {
             wheel_note(concat!("install: ", "menu pointer: the thunks could not be made executable: no mouse on the menus' items"));
+            *INSTALL_RESULT.lock().unwrap_or_else(|e| e.into_inner()) = "menu pointer: the thunks could not be made executable: no mouse on the menus' items";
             tracing::warn!("menu pointer: the thunks could not be made executable: no mouse on the menus' items");
             return;
         }
@@ -2381,12 +2409,14 @@ pub unsafe fn install(base: usize) {
         // SAFETY: a flush of our own finished page.
         if windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache(windows_sys::Win32::System::Threading::GetCurrentProcess(), page as _, bytes) == 0 {
             wheel_note(concat!("install: ", "menu pointer: the thunks' instruction cache could not be flushed: no hook"));
+            *INSTALL_RESULT.lock().unwrap_or_else(|e| e.into_inner()) = "menu pointer: the thunks' instruction cache could not be flushed: no hook";
             tracing::warn!("menu pointer: the thunks' instruction cache could not be flushed: no hook");
             return;
         }
         let _ = SECTIONS.set(sections);
         BASE.store(base, Ordering::Release);
         wheel_note("install: code matched, thunks ready");
+        *INSTALL_RESULT.lock().unwrap_or_else(|e| e.into_inner()) = "install: code matched, thunks ready";
         let mut written = 0;
         for (i, &(slot, _)) in NAV_SLOTS.iter().enumerate() {
             let at = base + NAV_VTABLE + slot * 8;
@@ -2497,5 +2527,60 @@ mod manager_update_tests {
         // Same thread and frame number, but the counter stopped (no presents)
         // for more than half a second: the manager looks.
         assert!(!manager_leaves_it(7, now, frame, (7, now - 600_000, frame)));
+    }
+}
+
+#[cfg(test)]
+mod install_on_disk {
+    /// The title from disk laid out as mapped and relocated, then `install`:
+    /// does build 1.0.2.1's code pass the pointer's checks?
+    /// `LARP_TEST_EXE=...game_scarlett_master.exe cargo test -p larp-hle install_on_disk -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn the_pointer_installs_on_the_title_from_disk() {
+        let Some(path) = std::env::var_os("LARP_TEST_EXE") else { return };
+        let file = std::fs::read(path).unwrap();
+        let u32_at = |o: usize| u32::from_le_bytes(file[o..o + 4].try_into().unwrap()) as usize;
+        let u16_at = |o: usize| u16::from_le_bytes(file[o..o + 2].try_into().unwrap()) as usize;
+        let nt = u32_at(0x3c);
+        let (nsec, opt) = (u16_at(nt + 6), u16_at(nt + 20));
+        let image_size = u32_at(nt + 0x50);
+        let headers = u32_at(nt + 0x54);
+        let preferred = u64::from_le_bytes(file[nt + 0x30..nt + 0x38].try_into().unwrap());
+        let mut image = vec![0u8; image_size + 0x10000];
+        let base = (image.as_mut_ptr() as usize + 0xffff) & !0xffff;
+        let img = unsafe { std::slice::from_raw_parts_mut(base as *mut u8, image_size) };
+        img[..headers].copy_from_slice(&file[..headers]);
+        for i in 0..nsec {
+            let s = nt + 24 + opt + i * 40;
+            let (va, raw, ptr) = (u32_at(s + 12), u32_at(s + 16), u32_at(s + 20));
+            let n = raw.min(file.len() - ptr);
+            img[va..va + n].copy_from_slice(&file[ptr..ptr + n]);
+        }
+        // Relocations (directory 5).
+        let (rva, size) = (u32_at(nt + 24 + 112 + 5 * 8), u32_at(nt + 24 + 112 + 5 * 8 + 4));
+        let delta = (base as u64).wrapping_sub(preferred);
+        let mut at = rva;
+        while at < rva + size {
+            let page = u32::from_le_bytes(img[at..at + 4].try_into().unwrap()) as usize;
+            let block = u32::from_le_bytes(img[at + 4..at + 8].try_into().unwrap()) as usize;
+            if block == 0 {
+                break;
+            }
+            for e in (at + 8..at + block).step_by(2) {
+                let v = u16::from_le_bytes(img[e..e + 2].try_into().unwrap());
+                if v >> 12 == 10 {
+                    let o = page + (v & 0xfff) as usize;
+                    let x = u64::from_le_bytes(img[o..o + 8].try_into().unwrap()).wrapping_add(delta);
+                    img[o..o + 8].copy_from_slice(&x.to_le_bytes());
+                }
+            }
+            at += block;
+        }
+        unsafe { super::install(base) };
+        let ok = super::BASE.load(std::sync::atomic::Ordering::Relaxed) != 0;
+        println!("installed: {ok}");
+        std::mem::forget(image);
+        assert!(ok);
     }
 }
