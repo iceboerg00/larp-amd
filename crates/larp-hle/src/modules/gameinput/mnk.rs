@@ -1506,7 +1506,9 @@ impl StickFilter {
 /// draw their own cursor, as in ReVIctory); shown with the F10 menu up and
 /// after F6.
 pub(crate) fn cursor_hidden() -> bool {
-    mouse_captured() || (CONFINED.load(Ordering::Relaxed) && !crate::settings::is_open())
+    // On the title's other menus the arrow shows: they draw no cursor of their own.
+    mouse_captured()
+        || (CONFINED.load(Ordering::Relaxed) && crate::mapmouse::is_map_active() && !crate::settings::is_open())
 }
 
 /// Keeps the cursor inside the window's client area, hidden, while the mouse
@@ -1516,8 +1518,10 @@ fn confine_cursor(on: bool) {
     let hwnd = GAME_HWND.load(Ordering::Relaxed) as HWND;
     // The cursor's look follows: hidden while kept in, shown when let out.
     static MENU_WAS: AtomicBool = AtomicBool::new(false);
+    static MAP_WAS: AtomicBool = AtomicBool::new(false);
     let menu = crate::settings::is_open();
-    if was != on || MENU_WAS.swap(menu, Ordering::Relaxed) != menu {
+    let map = crate::mapmouse::is_map_active();
+    if was != on | (MENU_WAS.swap(menu, Ordering::Relaxed) != menu) | (MAP_WAS.swap(map, Ordering::Relaxed) != map) {
         notify_window_cursor(hwnd);
     }
     if on {
