@@ -241,6 +241,39 @@ static TABS_SEEN: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new())
 static STATE: OnceLock<HookState> = OnceLock::new();
 static ORIG_LOAD_CATEGORY: AtomicUsize = AtomicUsize::new(0);
 static ORIG_TEXT_LOOKUP: AtomicUsize = AtomicUsize::new(0);
+/// The text database and flag of the title's last native lookup, for [`native_text`].
+static LAST_TEXT_CTX: AtomicUsize = AtomicUsize::new(0);
+static LAST_TEXT_FLAG: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// A native text by its hash, as the title last looked one up (for the dump).
+fn native_text(hash: u32) -> Option<String> {
+    let orig = ORIG_TEXT_LOOKUP.load(Ordering::Acquire);
+    let ctx = LAST_TEXT_CTX.load(Ordering::Relaxed);
+    if orig == 0 || ctx == 0 || hash == 0 {
+        return None;
+    }
+    // SAFETY: the detour's trampoline, with a database the title passed it; on the UI thread.
+    let text = unsafe {
+        let f: TextLookupFn = std::mem::transmute(orig);
+        f(ctx as *mut c_void, hash, LAST_TEXT_FLAG.load(Ordering::Relaxed))
+    };
+    // SAFETY: the title's NUL-terminated text, or null.
+    (!text.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(text) }.to_string_lossy().chars().take(60).collect())
+}
+
+/// The template of the Control Scheme tab's rows that carry no value (the item dump:
+/// class 0x061C6460, no inner object): tried for rows that are only pressed.
+const BUTTON_ROW_TEMPLATE: u32 = 0x9933_7444;
+
+/// The UI template binding rows use: the toggle's (with its switch), or one set in
+/// `LARP_BIND_ROW_TEMPLATE` (hex) to try another of the title's row kinds.
+fn bind_row_template(toggle: u32) -> u32 {
+    static T: std::sync::LazyLock<Option<u32>> = std::sync::LazyLock::new(|| {
+        let v = std::env::var("LARP_BIND_ROW_TEMPLATE").ok()?;
+        u32::from_str_radix(v.trim().trim_start_matches("0x").trim_start_matches("0X"), 16).ok()
+    });
+    T.unwrap_or(toggle)
+}
 
 static VTABLES_INIT: AtomicBool = AtomicBool::new(false);
 static mut CUSTOM_TOGGLE_MAIN_VT: [usize; 10] = [0; 10];
@@ -591,6 +624,10 @@ unsafe extern "C" fn hook_text_lookup(ctx: *mut c_void, hash: u32, flag: u8) -> 
             std::ptr::null()
         }
     };
+    if !(SYNTH_HASH_BASE..SYNTH_HASH_END).contains(&hash) && !ctx.is_null() {
+        LAST_TEXT_CTX.store(ctx as usize, Ordering::Relaxed);
+        LAST_TEXT_FLAG.store(flag, Ordering::Relaxed);
+    }
     if NEEDS_SYNC.load(Ordering::Relaxed)
         && !larp_hle::modules::gameinput::mnk::rebinding()
         && NEEDS_SYNC.swap(false, Ordering::AcqRel)
@@ -963,8 +1000,9 @@ unsafe fn find_slider_type(base: usize, meta: &DisplayMenu, tab: u32) -> Option<
             text.push_str(&format!("
   vt rva {rva:#x} template {template:#010x}: {n}"));
             for (label, words) in samples {
+                let name = native_text(*label).unwrap_or_default();
                 text.push_str(&format!("
-    label {label:#010x} +0x60.. {words:08x?}"));
+    label {label:#010x} {name:?} +0x60.. {words:08x?}"));
             }
         }
         note(&text);
@@ -1023,7 +1061,18 @@ unsafe fn build_item(base: usize, meta: &DisplayMenu, spec: &ItemSpec) -> Option
             }
             WidgetKind::Binding => {
                 ((addr + 0x00) as *mut usize).write(std::ptr::addr_of!(CUSTOM_BIND_MAIN_VT) as usize);
-                ((addr + 0x34) as *mut u32).write(meta.toggle_type_hash);
+                // The reset row tries the title's button-like row (Control Scheme's),
+                // which may draw no switch; the key rows keep the toggle's until it is
+                // seen to work (`LARP_BIND_ROW_TEMPLATE` tries it on them too).
+                let template = if spec.binding == Some(Binding::Reset) {
+                    std::env::var("LARP_RESET_ROW_TEMPLATE")
+                        .ok()
+                        .and_then(|v| u32::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok())
+                        .unwrap_or(BUTTON_ROW_TEMPLATE)
+                } else {
+                    bind_row_template(meta.toggle_type_hash)
+                };
+                ((addr + 0x34) as *mut u32).write(template);
                 ((addr + 0x60) as *mut usize).write(std::ptr::addr_of!(CUSTOM_BIND_INNER_VT) as usize);
                 ((addr + 0x68) as *mut u8).write(0);
                 ((addr + 0x69) as *mut u8).write(0);

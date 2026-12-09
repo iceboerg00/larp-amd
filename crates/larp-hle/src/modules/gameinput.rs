@@ -242,6 +242,32 @@ fn fallback(keys: &[KeyState]) -> PadState {
     }
 }
 
+/// With more than one host pad listed, each is given what all of them press
+/// together (buttons added, the stick or trigger pushed furthest): Steam Input and
+/// the like list a virtual copy of the player's pad first, and a title that reads
+/// its first pad then never hears the real one in the next slot. The title has one
+/// player. `LARP_PAD_MERGE=0` keeps the pads apart.
+fn merge_pads(mut pads: [Option<PadState>; PADS]) -> [Option<PadState>; PADS] {
+    static OFF: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("LARP_PAD_MERGE").is_some_and(|v| v == "0"));
+    if *OFF || pads.iter().flatten().count() < 2 {
+        return pads;
+    }
+    let further = |a: f32, b: f32| if b.abs() > a.abs() { b } else { a };
+    let all = pads.iter().flatten().fold(PadState::default(), |m, p| PadState {
+        buttons: m.buttons | p.buttons,
+        left_trigger: further(m.left_trigger, p.left_trigger),
+        right_trigger: further(m.right_trigger, p.right_trigger),
+        left_x: further(m.left_x, p.left_x),
+        left_y: further(m.left_y, p.left_y),
+        right_x: further(m.right_x, p.right_x),
+        right_y: further(m.right_y, p.right_y),
+    });
+    for pad in pads.iter_mut().flatten() {
+        *pad = all;
+    }
+    pads
+}
+
 /// A pad with the keyboard's stand-in state on top: its buttons added, and
 /// a trigger or stick the keys drive taking the keys' value while held.
 fn with_keys(pad: PadState, keys: &PadState) -> PadState {
@@ -749,6 +775,7 @@ impl State {
         } else {
             fallback(&keys)
         };
+        let pads = merge_pads(pads);
         for (slot, pad) in pads.into_iter().enumerate() {
             // The keyboard also presses every connected pad: hosts list
             // pads that press nothing (a keyboard's analog-joystick
@@ -1676,5 +1703,31 @@ mod menu_share {
             return 0;
         }
         MENU_BUTTONS
+    }
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+
+    #[test]
+    fn two_listed_pads_each_get_what_both_press() {
+        let idle = PadState::default();
+        let real = PadState { buttons: A, left_x: 0.8, right_trigger: 1.0, ..PadState::default() };
+        let mut pads = [None; PADS];
+        pads[0] = Some(idle);
+        pads[1] = Some(real);
+        let merged = merge_pads(pads);
+        for pad in merged.iter().take(2) {
+            let pad = pad.expect("still connected");
+            assert_eq!(pad.buttons, A);
+            assert_eq!(pad.left_x, 0.8);
+            assert_eq!(pad.right_trigger, 1.0);
+        }
+        assert!(merged[2..].iter().all(Option::is_none));
+        // One pad: left as it is.
+        let mut one = [None; PADS];
+        one[0] = Some(real);
+        assert_eq!(merge_pads(one)[0].unwrap().buttons, A);
     }
 }
