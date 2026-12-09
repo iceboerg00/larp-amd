@@ -243,6 +243,11 @@ pub fn run(
     // The world map with the mouse (with mouse and keyboard on; `LARP_MAP_MOUSE=0` leaves it out).
     // SAFETY: as above.
     unsafe { larp_hle::mapmouse::install(image.base()) };
+    // The mouse on the menus' items (`larp_hle::menupointer`, by nicolasferreiraxn for
+    // larpcity/larp: hover, click, wheel, values, tab bars; `LARP_MENU_POINTER=0` leaves
+    // it out; build 1.0.2.1's bytes only), after the other hooks on the same vtables.
+    // SAFETY: as above.
+    unsafe { larp_hle::menupointer::install(image.base()) };
     let late = LateDlls {
         host: resolver.host.clone(),
         title_dir: title_dir.to_owned(),

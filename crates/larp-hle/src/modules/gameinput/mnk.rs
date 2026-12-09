@@ -1034,12 +1034,15 @@ fn mouse_keys() -> Vec<KeyState> {
     let held = LATCHED.load(Ordering::Relaxed) & !SWALLOWED.load(Ordering::Relaxed);
     let mut out = Vec::new();
     let key = |vk: u8| KeyState { scan_code: 0, code_point: 0, virtual_key: vk, dead_key: false };
+    // With the menu pointer on a menu (`crate::menupointer`) a left click is its
+    // (the item under the mouse); right click stays back.
     let menu_clicks = !mouse_captured() && !crate::mapmouse::is_map_active() && focused();
+    let pointer = crate::menupointer::wants_clicks();
     for (bit, vk, on) in [
         (1 << 4, pclayout::VK_MBUTTON, true),
         (1 << 5, 0x05, true),
         (1 << 6, 0x06, true),
-        (1 << 1, pclayout::VK_LBUTTON, menu_clicks),
+        (1 << 1, pclayout::VK_LBUTTON, menu_clicks && !pointer),
         (1 << 2, pclayout::VK_RBUTTON, menu_clicks),
     ] {
         if on && held & bit != 0 {
