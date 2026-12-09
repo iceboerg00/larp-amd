@@ -127,7 +127,7 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
     // SAFETY: `after_code`'s return-address slot on the stack.
     unsafe { *slot = ret };
 
-    if !mnk::native_mouse_enabled() || is_radial_wheel_active() {
+    if !mnk::native_mouse_enabled() || !mnk::mouse_direct() || is_radial_wheel_active() {
         return;
     }
     let (dx, dy) = mnk::take_mouse_delta_for_block(block as usize);

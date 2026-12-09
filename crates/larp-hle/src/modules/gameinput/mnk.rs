@@ -47,6 +47,7 @@ use super::{
     RIGHT_STICK, UP, VIEW, X, Y,
 };
 use crate::mousehook::{self, VehicleSeat};
+use larp_game::settings::MnkKnob;
 
 const DEFAULT_MOUSE_SENS: f32 = 0.0015;
 const MIN_MOUSE_SENS: f32 = 0.00005;
@@ -75,16 +76,20 @@ static ON: LazyLock<std::sync::atomic::AtomicBool> =
     LazyLock::new(|| std::sync::atomic::AtomicBool::new(var_is("LARP_MNK", "1")));
 /// The mouse may turn the camera while mouse and keyboard is on (`LARP_NATIVE_MOUSE=0` never).
 static NATIVE_MOUSE_ALLOWED: LazyLock<bool> = LazyLock::new(|| !var_is("LARP_NATIVE_MOUSE", "0"));
-static MOUSE_INVERT_Y: LazyLock<bool> = LazyLock::new(|| var_is("LARP_MOUSE_INVERT_Y", "1"));
+static MOUSE_INVERT_Y: LazyLock<AtomicBool> =
+    LazyLock::new(|| AtomicBool::new(var_is("LARP_MOUSE_INVERT_Y", "1")));
+/// The mouse turns the camera 1:1 (else it pushes the right stick); the settings' `mouse_camera`.
+static DIRECT: AtomicBool = AtomicBool::new(true);
 static BINDINGS_ONLY: LazyLock<bool> = LazyLock::new(|| var_is("LARP_BINDINGS_ONLY", "1"));
 /// `LARP_MNK_LAYOUT=pc`: the keys by what is on the screen (`super::pclayout`), in place of
 /// Darner's table and `bindings.ini`.
-static PC_LAYOUT: LazyLock<bool> = LazyLock::new(|| {
+/// Also the settings' `mnk_layout`.
+static PC_LAYOUT: LazyLock<AtomicBool> = LazyLock::new(|| {
     let on = std::env::var("LARP_MNK_LAYOUT").is_ok_and(|v| v.trim().eq_ignore_ascii_case("pc"));
     if on {
         tracing::info!("mouse and keyboard: PC layout (LARP_MNK_LAYOUT=pc), bindings.ini not used");
     }
-    on
+    AtomicBool::new(on)
 });
 static PC_LATCH: LazyLock<Mutex<pclayout::Latch>> = LazyLock::new(Default::default);
 static MOUSE_SENS_BITS: LazyLock<AtomicU32> = LazyLock::new(|| {
@@ -93,11 +98,69 @@ static MOUSE_SENS_BITS: LazyLock<AtomicU32> = LazyLock::new(|| {
         .clamp(MIN_MOUSE_SENS, MAX_MOUSE_SENS);
     AtomicU32::new(sens.to_bits())
 });
-static WHEEL_SENS: LazyLock<f32> = LazyLock::new(|| {
+/// The sensitivity the start gave (`LARP_MOUSE_SENS`, else the default): the settings'
+/// factors are of it.
+static BASE_MOUSE_SENS: LazyLock<f32> = LazyLock::new(|| f32::from_bits(MOUSE_SENS_BITS.load(Ordering::Relaxed)));
+static BASE_WHEEL_SENS: LazyLock<f32> = LazyLock::new(|| {
     var_f32("LARP_WHEEL_SENS")
         .unwrap_or(DEFAULT_WHEEL_SENS)
-        .clamp(0.0005, 0.1)
+        .clamp(MIN_WHEEL_SENS, MAX_WHEEL_SENS)
 });
+static WHEEL_SENS_BITS: LazyLock<AtomicU32> = LazyLock::new(|| AtomicU32::new(BASE_WHEEL_SENS.to_bits()));
+const MIN_WHEEL_SENS: f32 = 0.0005;
+const MAX_WHEEL_SENS: f32 = 0.1;
+
+fn wheel_sens() -> f32 {
+    f32::from_bits(WHEEL_SENS_BITS.load(Ordering::Relaxed))
+}
+
+fn pc_layout() -> bool {
+    PC_LAYOUT.load(Ordering::Relaxed)
+}
+
+/// The mouse turns the camera 1:1 (the settings' `mouse_camera`; else it pushes the right
+/// stick).
+pub fn mouse_direct() -> bool {
+    DIRECT.load(Ordering::Relaxed)
+}
+
+/// One of the settings' mouse and keyboard knobs, while the title runs (`None`: as the
+/// start had it).
+pub fn set_knob(knob: MnkKnob, value: Option<f64>) {
+    match knob {
+        MnkKnob::Layout => {
+            let pc = match value {
+                Some(v) => v >= 0.5,
+                None => std::env::var("LARP_MNK_LAYOUT").is_ok_and(|v| v.trim().eq_ignore_ascii_case("pc")),
+            };
+            if PC_LAYOUT.swap(pc, Ordering::Relaxed) != pc {
+                *lock(&PC_LATCH) = Default::default();
+                tracing::info!(pc, "mouse and keyboard: key layout switched");
+            }
+        }
+        MnkKnob::Camera => {
+            let direct = value.is_none_or(|v| v >= 0.5);
+            if DIRECT.swap(direct, Ordering::Relaxed) != direct {
+                RAW_DX.store(0, Ordering::Relaxed);
+                RAW_DY.store(0, Ordering::Relaxed);
+                *lock(&STICK) = (0.0, 0.0);
+                tracing::info!(direct, "mouse and keyboard: mouse camera switched");
+            }
+        }
+        MnkKnob::Sensitivity => {
+            let next = (*BASE_MOUSE_SENS * value.unwrap_or(1.0) as f32).clamp(MIN_MOUSE_SENS, MAX_MOUSE_SENS);
+            MOUSE_SENS_BITS.store(next.to_bits(), Ordering::Relaxed);
+        }
+        MnkKnob::InvertY => MOUSE_INVERT_Y.store(
+            value.map_or_else(|| var_is("LARP_MOUSE_INVERT_Y", "1"), |v| v >= 0.5),
+            Ordering::Relaxed,
+        ),
+        MnkKnob::WheelSensitivity => {
+            let next = (*BASE_WHEEL_SENS * value.unwrap_or(1.0) as f32).clamp(MIN_WHEEL_SENS, MAX_WHEEL_SENS);
+            WHEEL_SENS_BITS.store(next.to_bits(), Ordering::Relaxed);
+        }
+    }
+}
 
 /// Mouse and keyboard is on (`LARP_MNK=1`, or the F10 menu's switch).
 pub fn enabled() -> bool {
@@ -133,7 +196,7 @@ pub fn mouse_sensitivity() -> f32 {
 }
 
 pub fn mouse_invert_y() -> bool {
-    *MOUSE_INVERT_Y
+    MOUSE_INVERT_Y.load(Ordering::Relaxed)
 }
 
 /// Sensitivity times `factor` (`[`, `]`), within its bounds; logged.
@@ -447,7 +510,7 @@ static BINDINGS: LazyLock<Bindings> = LazyLock::new(|| {
 /// is off. The right stick is the mouse, so a look way without a key has none.
 /// Ported from Darner (`mnk::prompt_keys`).
 pub fn prompt_keys() -> Option<Vec<(PadControl, Vec<u8>)>> {
-    if *PC_LAYOUT {
+    if pc_layout() {
         return enabled().then(pclayout::prompt_keys);
     }
     enabled().then(|| bound_controls(&BINDINGS))
@@ -624,6 +687,23 @@ static SWALLOWED: AtomicU32 = AtomicU32::new(0);
 static BLEND_LATCH: Mutex<(usize, u64, i32, i32)> = Mutex::new((0, 0, 0, 0));
 /// The weapon wheel's stick, from the mouse, and whether the wheel was open.
 static WHEEL: Mutex<(f32, f32, bool)> = Mutex::new((0.0, 0.0, false));
+/// The right stick the mouse pushes when it does not turn the camera directly.
+static STICK: Mutex<(f32, f32)> = Mutex::new((0.0, 0.0));
+/// Counts in one poll (8 ms) that push the stick all the way, at the default sensitivity.
+const STICK_FULL_COUNTS: f32 = 24.0;
+
+/// The mouse's counts since the last poll as the right stick: full at [`STICK_FULL_COUNTS`]
+/// (scaled by the sensitivity), eased over polls so a slow mouse does not flicker.
+fn stick_from_counts(prev: (f32, f32), dx: i32, dy: i32, sens: f32, invert_y: bool) -> (f32, f32) {
+    let gain = sens / DEFAULT_MOUSE_SENS / STICK_FULL_COUNTS;
+    let y = if invert_y { dy } else { -dy };
+    let want = ((dx as f32 * gain).clamp(-1.0, 1.0), (y as f32 * gain).clamp(-1.0, 1.0));
+    let ease = |a: f32, b: f32| {
+        let v = a * 0.5 + b * 0.5;
+        if v.abs() < 0.02 { 0.0 } else { v }
+    };
+    (ease(prev.0, want.0), ease(prev.1, want.1))
+}
 
 pub fn mouse_captured() -> bool {
     CAPTURED.load(Ordering::Relaxed)
@@ -853,7 +933,7 @@ fn mouse_pad(seat: VehicleSeat) -> PadState {
                 RAW_DX.swap(0, Ordering::AcqRel),
                 RAW_DY.swap(0, Ordering::AcqRel),
             );
-            let (mut x, mut y) = (w.0 + dx as f32 * *WHEEL_SENS, w.1 - dy as f32 * *WHEEL_SENS);
+            let (mut x, mut y) = (w.0 + dx as f32 * wheel_sens(), w.1 - dy as f32 * wheel_sens());
             let len = (x * x + y * y).sqrt();
             if len > 1.0 {
                 (x, y) = (x / len, y / len);
@@ -871,7 +951,14 @@ fn mouse_pad(seat: VehicleSeat) -> PadState {
         }
     }
     if !mouse_captured() {
+        *lock(&STICK) = (0.0, 0.0);
         return pad;
+    }
+    if !wheel && !mouse_direct() {
+        let (dx, dy) = (RAW_DX.swap(0, Ordering::AcqRel), RAW_DY.swap(0, Ordering::AcqRel));
+        let mut st = lock(&STICK);
+        *st = stick_from_counts(*st, dx, dy, mouse_sensitivity(), mouse_invert_y());
+        (pad.right_x, pad.right_y) = *st;
     }
     let held = LATCHED.load(Ordering::Relaxed) & !SWALLOWED.load(Ordering::Relaxed);
     let (lmb, rmb, mmb) = (held & 1 << 1 != 0, held & 1 << 2 != 0, held & 1 << 4 != 0);
@@ -880,7 +967,7 @@ fn mouse_pad(seat: VehicleSeat) -> PadState {
     }
     // The PC layout's pilot: W and S are the throttle, so the mouse buttons are the
     // bumpers as when driving (left: the aircraft's weapon, R1 there).
-    let bumpers = seat == VehicleSeat::Driver || (*PC_LAYOUT && seat == VehicleSeat::AircraftPilot);
+    let bumpers = seat == VehicleSeat::Driver || (pc_layout() && seat == VehicleSeat::AircraftPilot);
     if bumpers {
         if !wheel {
             if rmb {
@@ -904,7 +991,7 @@ pub(super) fn pad(keys: &[KeyState]) -> PadState {
     apply_capture(USER_WANTS.load(Ordering::Relaxed) && focused() && !in_menu);
     let seat = mousehook::vehicle_seat();
     mousehook::trace_hud();
-    let k = if *PC_LAYOUT {
+    let k = if pc_layout() {
         let context = match seat {
             _ if in_menu => Context::Menu,
             VehicleSeat::Driver => Context::Driving,
@@ -973,6 +1060,27 @@ mod tests {
         // A letter outside the places goes by what the layout prints; Shift either side.
         assert!(binding_held(b'M', &key(0x27, b'M')));
         assert!(binding_held(0x10, &key(0x2A, 0xA0)));
+    }
+
+    #[test]
+    fn the_stick_mouse_pushes_all_the_way_at_full_counts_and_comes_back() {
+        let s = DEFAULT_MOUSE_SENS;
+        // Fast to the right, up: eased to half the first poll, then all the way.
+        let first = stick_from_counts((0.0, 0.0), 100, -100, s, false);
+        assert_eq!(first, (0.5, 0.5));
+        let second = stick_from_counts(first, 100, -100, s, false);
+        assert_eq!(second, (0.75, 0.75));
+        // Inverted: mouse up looks down.
+        assert_eq!(stick_from_counts((0.0, 0.0), 0, -100, s, true).1, -0.5);
+        // Twice the sensitivity: half the counts for the same push.
+        let half = STICK_FULL_COUNTS as i32 / 2;
+        assert_eq!(stick_from_counts((1.0, 0.0), half, 0, s * 2.0, false).0, 1.0);
+        // The mouse stops: the stick goes back to the middle within a few polls.
+        let mut st = (1.0, 1.0);
+        for _ in 0..8 {
+            st = stick_from_counts(st, 0, 0, s, false);
+        }
+        assert_eq!(st, (0.0, 0.0));
     }
 
     #[test]

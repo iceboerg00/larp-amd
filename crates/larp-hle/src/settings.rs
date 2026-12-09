@@ -266,6 +266,16 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         Target::OutputSize { .. } => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         // The levels down, 0 to 2 (0 or 1 for a switch), or one of the
         // option's own values.
+        // A choice by its text, or by its number (`LARP_MNK_LAYOUT=pc`,
+        // `LARP_MOUSE_INVERT_Y=1`).
+        Target::Mnk(_) => {
+            let t = text.trim();
+            s.choices
+                .iter()
+                .find(|c| c.text.eq_ignore_ascii_case(t))
+                .or_else(|| t.parse::<f64>().ok().and_then(|v| s.choices.iter().find(|c| c.value == v)))
+                .map(|c| c.value)
+        }
         Target::TextureDetail | Target::FirstPerson | Target::DarnerMouse => match text.trim() {
             "0" => Some(0.0),
             "1" => Some(1.0),
@@ -315,6 +325,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
         Target::DarnerMouse => crate::modules::gameinput::mnk::set_enabled(value == Some(1.0)),
+        Target::Mnk(knob) => crate::modules::gameinput::mnk::set_knob(knob, value),
         Target::Language => {
             const LANG_TAGS: [&str; 7] = ["en", "de", "fr", "pl", "tr", "zh-CN", "zh-TW"];
             let tag = match value {
@@ -367,7 +378,12 @@ fn ours_status(target: Target) -> String {
         Target::Borderless => larp_gpu::borderless_status(),
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
-        Target::Language | Target::FirstPerson | Target::DarnerMouse | Target::Field { .. } | Target::OutputSize { .. } => {
+        Target::Language
+        | Target::FirstPerson
+        | Target::DarnerMouse
+        | Target::Mnk(_)
+        | Target::Field { .. }
+        | Target::OutputSize { .. } => {
             String::new()
         }
     }
@@ -722,6 +738,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::DarnerMouse
+            | Target::Mnk(_)
             | Target::Language => None,
         }
     }
@@ -765,6 +782,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::DarnerMouse
+            | Target::Mnk(_)
             | Target::Language => {}
         }
     }
@@ -948,6 +966,20 @@ mod tests {
     use super::*;
 
     static STATE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn mouse_and_keyboard_knobs_take_their_choices_by_text_or_number() {
+        let def = |key: &str| SETTINGS.iter().find(|s| s.key == key).unwrap();
+        let v = |key: &str, text: &str| parse(def(key), text).map(|p| p.map(|i| def(key).choices[i].value));
+        assert_eq!(v("mnk_layout", "pc"), Some(Some(1.0)));
+        assert_eq!(v("mnk_layout", "Darner"), Some(Some(0.0)));
+        assert_eq!(v("mouse_invert_y", "1"), Some(Some(1.0)));
+        assert_eq!(v("mouse_camera", "stick"), Some(Some(0.0)));
+        assert_eq!(v("mouse_sensitivity", "2x"), Some(Some(2.0)));
+        assert_eq!(v("mouse_sensitivity", "1.5"), Some(Some(1.5)));
+        assert_eq!(v("mouse_sensitivity", "default"), Some(None));
+        assert_eq!(v("mouse_sensitivity", "7x"), None);
+    }
 
     #[test]
     fn taa_bypass_follows_external_upscaler_and_explicit_overrides() {

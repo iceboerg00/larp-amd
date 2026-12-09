@@ -5,6 +5,10 @@
 //! unknown builds or mismatched prologues, [`install`] refuses cleanly and
 //! leaves the title's UI untouched.
 //!
+//! Two groups: larp's Display options in `Settings -> Display`, and mouse and
+//! keyboard's in the tab `LARP_MNK_MENU_TAB` names (a tab ID, as the log's
+//! `display_menu: tab` lines give them; unset: the Display tab too).
+//!
 //! Every option surfaced here is read from and persisted through the existing
 //! `larp_hle::settings` (`settings.ini`) path so changes stay synchronized
 //! across tab switches, the F10 overlay, and restarts.
@@ -23,8 +27,20 @@ use larp_game::settings::{SETTINGS, Setting};
 /// forwarded directly to the title's original `CTextDatabase::Lookup`.
 const SYNTH_HASH_BASE: u32 = 0xAB10_0000;
 const SYNTH_HASH_END: u32 = SYNTH_HASH_BASE + 0x0100;
-const GROUP_HASH: u32 = SYNTH_HASH_BASE;
-const GROUP_TITLE: &str = "LARP DISPLAY";
+
+/// Which Settings tab a group goes in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tab {
+    Display,
+    /// `LARP_MNK_MENU_TAB`, else the Display tab.
+    MouseAndKeyboard,
+}
+
+struct Group {
+    title: &'static str,
+    tab: Tab,
+    entries: &'static [DisplayEntry],
+}
 
 /// Larp-owned Display settings surfaced in `Settings -> Display`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,7 +83,54 @@ const DISPLAY_ENTRIES: &[DisplayEntry] = &[
     },
 ];
 
+const SWITCH_TOGGLE: WidgetKind = WidgetKind::Toggle {
+    off_idx: 1,
+    on_idx: 2,
+    default_on: false,
+};
+
+/// Mouse and keyboard (`larp_hle` `gameinput::mnk`), each live.
+const MNK_ENTRIES: &[DisplayEntry] = &[
+    DisplayEntry { key: "darner_mouse", kind: SWITCH_TOGGLE },
+    DisplayEntry { key: "mnk_layout", kind: WidgetKind::Stepper },
+    DisplayEntry { key: "mouse_camera", kind: WidgetKind::Stepper },
+    DisplayEntry { key: "mouse_sensitivity", kind: WidgetKind::Stepper },
+    DisplayEntry { key: "mouse_invert_y", kind: SWITCH_TOGGLE },
+    DisplayEntry { key: "wheel_sensitivity", kind: WidgetKind::Stepper },
+];
+
+const GROUPS: &[Group] = &[
+    Group { title: "LARP DISPLAY", tab: Tab::Display, entries: DISPLAY_ENTRIES },
+    Group { title: "MOUSE & KEYBOARD", tab: Tab::MouseAndKeyboard, entries: MNK_ENTRIES },
+];
+
+/// A group as built: its title's text hash and the tab it goes in.
+struct BuiltGroup {
+    hash: u32,
+    tab: Tab,
+}
+
+/// The tab ID in `LARP_MNK_MENU_TAB` (`0x8CB118F1` or decimal), if set.
+fn mnk_tab_from_env(text: Option<&str>) -> Option<u32> {
+    let t = text?.trim();
+    let n = match t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+        Some(hex) => u32::from_str_radix(&hex.replace('_', ""), 16).ok(),
+        None => t.parse::<u32>().ok(),
+    };
+    n.filter(|&n| n != 0)
+}
+
+/// The tab ID a group goes in.
+fn group_tab(tab: Tab, meta: &DisplayMenu, mnk_tab: Option<u32>) -> u32 {
+    match tab {
+        Tab::Display => meta.display_tab_id,
+        Tab::MouseAndKeyboard => mnk_tab.unwrap_or(meta.display_tab_id),
+    }
+}
+
 struct ItemSpec {
+    /// Index into [`GROUPS`].
+    group: usize,
     key: &'static str,
     kind: WidgetKind,
     item_id: u32,
@@ -88,8 +151,14 @@ struct HookState {
     base: usize,
     meta: DisplayMenu,
     texts: HashMap<u32, CString>,
+    groups: Vec<BuiltGroup>,
     items: Vec<ItemSpec>,
+    /// `LARP_MNK_MENU_TAB`.
+    mnk_tab: Option<u32>,
 }
+
+/// Tab IDs already logged.
+static TABS_SEEN: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
 
 static STATE: OnceLock<HookState> = OnceLock::new();
 static ORIG_LOAD_CATEGORY: AtomicUsize = AtomicUsize::new(0);
@@ -192,13 +261,9 @@ fn format_description(def: &Setting, kind: WidgetKind) -> String {
 
 /// Builds the immutable text table and item specs from `SETTINGS` using the
 /// active `larp_core::i18n` locale.
-fn build_catalog() -> (HashMap<u32, CString>, Vec<ItemSpec>) {
+fn build_catalog() -> (HashMap<u32, CString>, Vec<BuiltGroup>, Vec<ItemSpec>) {
     let mut texts = HashMap::new();
-    if let Ok(c) = CString::new(GROUP_TITLE) {
-        texts.insert(GROUP_HASH, c);
-    }
-
-    let mut next_hash = SYNTH_HASH_BASE + 1;
+    let mut next_hash = SYNTH_HASH_BASE;
     let mut alloc_text = |s: &str| -> u32 {
         let h = next_hash;
         next_hash += 1;
@@ -209,8 +274,16 @@ fn build_catalog() -> (HashMap<u32, CString>, Vec<ItemSpec>) {
     };
 
     let default_label = format_choice_name(larp_core::i18n::text("menu.value.default"));
-    let mut items = Vec::with_capacity(DISPLAY_ENTRIES.len());
-    for (idx, entry) in DISPLAY_ENTRIES.iter().enumerate() {
+    let groups: Vec<BuiltGroup> = GROUPS
+        .iter()
+        .map(|g| BuiltGroup { hash: alloc_text(g.title), tab: g.tab })
+        .collect();
+    let mut items = Vec::new();
+    let entries = GROUPS
+        .iter()
+        .enumerate()
+        .flat_map(|(gi, g)| g.entries.iter().map(move |e| (gi, e)));
+    for (idx, (group, entry)) in entries.enumerate() {
         let Some(def) = SETTINGS.iter().find(|s| s.key == entry.key) else {
             continue;
         };
@@ -237,6 +310,7 @@ fn build_catalog() -> (HashMap<u32, CString>, Vec<ItemSpec>) {
             }
         };
         items.push(ItemSpec {
+            group,
             key: entry.key,
             kind: entry.kind,
             item_id: SYNTH_HASH_BASE + 0x1000 + idx as u32,
@@ -249,7 +323,7 @@ fn build_catalog() -> (HashMap<u32, CString>, Vec<ItemSpec>) {
         });
     }
 
-    (texts, items)
+    (texts, groups, items)
 }
 
 /// Maps a `larp_hle::settings` choice index to a native toggle boolean.
@@ -272,7 +346,8 @@ pub fn install(blake3_hex: &str, base: usize) {
         return;
     }
 
-    let (texts, items) = build_catalog();
+    let (texts, groups, items) = build_catalog();
+    let mnk_tab = mnk_tab_from_env(std::env::var("LARP_MNK_MENU_TAB").ok().as_deref());
     if items.is_empty() {
         return;
     }
@@ -316,15 +391,19 @@ pub fn install(blake3_hex: &str, base: usize) {
         return;
     }
 
+    let count = items.len();
     let _ = STATE.set(HookState {
         base,
         meta,
         texts,
+        groups,
         items,
+        mnk_tab,
     });
     tracing::info!(
-        "display_menu: hooked Settings -> Display ({} larp options)",
-        DISPLAY_ENTRIES.len()
+        "display_menu: hooked Settings ({count} larp options; mouse and keyboard in tab {:#010x}{})",
+        group_tab(Tab::MouseAndKeyboard, &meta, mnk_tab),
+        if mnk_tab.is_some() { ", LARP_MNK_MENU_TAB" } else { ", the Display tab" }
     );
 }
 
@@ -755,33 +834,41 @@ unsafe extern "C" fn hook_load_category(list: *mut c_void, tab_id: *const u32) {
     let Some(st) = STATE.get() else { return };
     // SAFETY: `tab_id` is non-null, passed by the title's `LoadCategory` caller.
     let tid = unsafe { tab_id.read_unaligned() };
-    if tid != st.meta.display_tab_id {
-        return;
+    {
+        let mut seen = TABS_SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        if !seen.contains(&tid) && seen.len() < 64 {
+            seen.push(tid);
+            tracing::info!("display_menu: tab {tid:#010x} opened (LARP_MNK_MENU_TAB={tid:#010x} puts mouse and keyboard there)");
+        }
     }
 
     // SAFETY: we are on the UI thread immediately after the title finished
-    // populating `list` for the Display tab.
+    // populating `list` for this tab.
     unsafe {
         init_custom_vtables(st.base, &st.meta);
         let find_or_create: FindOrCreateGroupFn =
             std::mem::transmute(st.base + st.meta.find_or_create_group);
-        let desc = [GROUP_HASH, 0u32];
-        let grp = find_or_create(list, &desc);
-        if grp.is_null() {
-            return;
-        }
-        // Guard against duplicate injection if `LoadCategory` is ever re-entered
-        // on a group that already holds items.
-        if ((grp as usize + 4) as *const u32).read_unaligned() != 0 {
-            return;
-        }
-
         let mut added = 0u32;
-        for spec in &st.items {
-            if try_append_built_item(st.base, &st.meta, grp, || {
-                build_item(st.base, &st.meta, spec)
-            }) {
-                added += 1;
+        for (gi, group) in st.groups.iter().enumerate() {
+            if group_tab(group.tab, &st.meta, st.mnk_tab) != tid {
+                continue;
+            }
+            let desc = [group.hash, 0u32];
+            let grp = find_or_create(list, &desc);
+            if grp.is_null() {
+                continue;
+            }
+            // Guard against duplicate injection if `LoadCategory` is ever re-entered
+            // on a group that already holds items.
+            if ((grp as usize + 4) as *const u32).read_unaligned() != 0 {
+                continue;
+            }
+            for spec in st.items.iter().filter(|it| it.group == gi) {
+                if try_append_built_item(st.base, &st.meta, grp, || {
+                    build_item(st.base, &st.meta, spec)
+                }) {
+                    added += 1;
+                }
             }
         }
         if added > 0 {
@@ -815,10 +902,13 @@ mod tests {
         let _guard = LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let prev = larp_core::i18n::language();
         larp_core::i18n::set_language(Some("en"));
-        let (texts, items) = build_catalog();
+        let (texts, groups, items) = build_catalog();
         larp_core::i18n::set_language(Some(prev));
-        assert_eq!(items.len(), DISPLAY_ENTRIES.len());
-        assert!(texts.contains_key(&GROUP_HASH));
+        assert_eq!(items.len(), GROUPS.iter().map(|g| g.entries.len()).sum::<usize>());
+        assert_eq!(groups.len(), GROUPS.len());
+        for g in &groups {
+            assert!(texts.contains_key(&g.hash));
+        }
         for item in &items {
             let label = texts.get(&item.label_hash).expect("label registered");
             let desc = texts.get(&item.desc_hash).expect("desc registered");
@@ -835,6 +925,38 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn mouse_and_keyboard_group_follows_its_tab_variable() {
+        let meta = larp_game::hooks::hooks("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93")
+            .and_then(|h| h.display_menu)
+            .expect("1.0.2.1 has the menu");
+        assert_eq!(mnk_tab_from_env(None), None);
+        assert_eq!(mnk_tab_from_env(Some("0x1234_ABCD")), Some(0x1234_ABCD));
+        assert_eq!(mnk_tab_from_env(Some(" 4660 ")), Some(4660));
+        assert_eq!(mnk_tab_from_env(Some("0")), None);
+        assert_eq!(mnk_tab_from_env(Some("controls")), None);
+        // Unset: both groups in the Display tab; set: mouse and keyboard moves, Display stays.
+        assert_eq!(group_tab(Tab::MouseAndKeyboard, &meta, None), meta.display_tab_id);
+        assert_eq!(group_tab(Tab::MouseAndKeyboard, &meta, Some(0x1234_ABCD)), 0x1234_ABCD);
+        assert_eq!(group_tab(Tab::Display, &meta, Some(0x1234_ABCD)), meta.display_tab_id);
+    }
+
+    #[test]
+    fn mouse_and_keyboard_rows_are_their_own_group() {
+        let _guard = LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (_texts, _groups, items) = build_catalog();
+        let mnk = GROUPS.iter().position(|g| g.tab == Tab::MouseAndKeyboard).unwrap();
+        let keys: Vec<_> = items.iter().filter(|it| it.group == mnk).map(|it| it.key).collect();
+        assert_eq!(
+            keys,
+            ["darner_mouse", "mnk_layout", "mouse_camera", "mouse_sensitivity", "mouse_invert_y", "wheel_sensitivity"]
+        );
+        let sens = items.iter().find(|it| it.key == "mouse_sensitivity").unwrap();
+        // Default plus the fifteen factors.
+        assert_eq!(sens.value_labels.len(), 16);
+        assert!(items.iter().filter(|it| it.group != mnk).all(|it| !keys.contains(&it.key)));
     }
 
     #[test]
@@ -869,11 +991,13 @@ mod tests {
     #[test]
     fn build_catalog_assigns_unique_synthetic_hashes_without_collisions() {
         use std::collections::HashSet;
-        let (texts, items) = build_catalog();
+        let (texts, groups, items) = build_catalog();
         let mut seen_text_hashes = HashSet::new();
         let mut seen_item_ids = HashSet::new();
 
-        assert!(seen_text_hashes.insert(GROUP_HASH));
+        for g in &groups {
+            assert!(seen_text_hashes.insert(g.hash));
+        }
         for item in &items {
             assert!((SYNTH_HASH_BASE..SYNTH_HASH_END).contains(&item.label_hash));
             assert!((SYNTH_HASH_BASE..SYNTH_HASH_END).contains(&item.alt_label_hash));
@@ -909,7 +1033,7 @@ mod tests {
         let _guard = LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let prev = larp_core::i18n::language();
         larp_core::i18n::set_language(Some("en"));
-        let (texts, items) = build_catalog();
+        let (texts, groups, items) = build_catalog();
         larp_core::i18n::set_language(Some(prev));
 
         // Native GXT2 hashes (< SYNTH_HASH_BASE) must fall back (None).
@@ -918,10 +1042,12 @@ mod tests {
         // Unknown synthetic hashes must also fall back (None).
         assert!(lookup_synthetic_text(&texts, &items, SYNTH_HASH_BASE + 0xFFFF, |_| None).is_none());
 
-        // Group header resolves to GROUP_TITLE.
-        let grp = lookup_synthetic_text(&texts, &items, GROUP_HASH, |_| None)
-            .expect("group hash resolves");
-        assert_eq!(unsafe { CStr::from_ptr(grp) }.to_str().unwrap(), GROUP_TITLE);
+        // Group headers resolve to their titles.
+        for (g, built) in GROUPS.iter().zip(&groups) {
+            let grp = lookup_synthetic_text(&texts, &items, built.hash, |_| None)
+                .expect("group hash resolves");
+            assert_eq!(unsafe { CStr::from_ptr(grp) }.to_str().unwrap(), g.title);
+        }
 
         // Stepper label dynamically reflects active choice index (0 = Default, 3 = 60).
         let fps = items.iter().find(|it| it.key == "frame_rate").expect("frame_rate item");
@@ -1047,7 +1173,7 @@ mod tests {
         let _guard = LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let prev = larp_core::i18n::language();
         larp_core::i18n::set_language(Some("de"));
-        let (texts, items) = build_catalog();
+        let (texts, _groups, items) = build_catalog();
         larp_core::i18n::set_language(Some(prev));
 
         let fps = items.iter().find(|it| it.key == "frame_rate").expect("frame_rate");
@@ -1065,7 +1191,7 @@ mod tests {
     fn native_hash_above_synth_range_is_forwarded_to_original() {
         use std::ffi::CStr;
         let _guard = LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let (texts, items) = build_catalog();
+        let (texts, _groups, items) = build_catalog();
         let native_sentinel = CString::new("NATIVE_GXT2_STRING").unwrap();
 
         // Native hashes at or above SYNTH_HASH_END (and unallocated hashes in-range)

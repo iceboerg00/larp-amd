@@ -22,6 +22,23 @@ pub enum Kind {
     F32,
 }
 
+/// A knob of mouse and keyboard (`larp_hle` `gameinput::mnk`); each takes
+/// effect while the title runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MnkKnob {
+    /// The keys: 0 Darner's table and `bindings.ini`, 1 the PC layout.
+    Layout,
+    /// What the mouse moves: 1 the camera directly (1:1), 0 the right
+    /// stick, as a pad would (the title's aim assist then applies).
+    Camera,
+    /// The camera's turn per mouse count, a factor of the default.
+    Sensitivity,
+    /// Mouse up and down turned around: 0 off, 1 on.
+    InvertY,
+    /// The weapon wheel's pull per mouse count, a factor of the default.
+    WheelSensitivity,
+}
+
 /// What an option sets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
@@ -59,6 +76,8 @@ pub enum Target {
     FirstPerson,
     /// Mouse and keyboard as in Darner (`larp_hle` `gameinput::mnk`): 0 off, 1 on.
     DarnerMouse,
+    /// One of mouse and keyboard's own knobs (`larp_hle` `gameinput::mnk`).
+    Mnk(MnkKnob),
     /// Display language for the layer's menu, overlay and advisor
     /// (`larp_core::i18n`): index into `LANGUAGE_TAGS`, or `None` for auto.
     Language,
@@ -88,6 +107,10 @@ impl Target {
             Target::Language => Some("English"),
             Target::FirstPerson => Some("off"),
             Target::DarnerMouse => Some("off"),
+            Target::Mnk(MnkKnob::Layout) => Some("Darner"),
+            Target::Mnk(MnkKnob::Camera) => Some("direct"),
+            Target::Mnk(MnkKnob::Sensitivity | MnkKnob::WheelSensitivity) => Some("1x"),
+            Target::Mnk(MnkKnob::InvertY) => Some("off"),
         }
     }
 
@@ -108,6 +131,7 @@ impl Target {
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::DarnerMouse
+            | Target::Mnk(_)
             | Target::Language => false,
         }
     }
@@ -191,6 +215,24 @@ const fn c(text: &'static str, value: f64) -> Choice {
 }
 
 const SWITCH: &[Choice] = &[c("off", 0.0), c("on", 1.0)];
+/// A factor of a default sensitivity.
+const SENSITIVITY: &[Choice] = &[
+    c("0.25x", 0.25),
+    c("0.4x", 0.4),
+    c("0.5x", 0.5),
+    c("0.6x", 0.6),
+    c("0.7x", 0.7),
+    c("0.8x", 0.8),
+    c("0.9x", 0.9),
+    c("1.1x", 1.1),
+    c("1.25x", 1.25),
+    c("1.5x", 1.5),
+    c("1.75x", 1.75),
+    c("2x", 2.0),
+    c("2.5x", 2.5),
+    c("3x", 3.0),
+    c("4x", 4.0),
+];
 /// The title's quality levels (its enum table 0x146D70D18 also has
 /// Custom 4 and Special 5, which are not offered).
 const QUALITY: &[Choice] = &[c("low", 0.0), c("medium", 1.0), c("high", 2.0), c("ultra", 3.0)];
@@ -426,6 +468,56 @@ pub const SETTINGS: &[Setting] = &[
         choices: SWITCH,
         when: When::Now,
         env: Some("LARP_MNK"),
+    },
+    Setting {
+        key: "mnk_layout",
+        page: Page::Picture,
+        label: "Key layout",
+        about: "Darner: Darner's keys and bindings.ini. PC: the keys follow what is on the screen (on foot, driving, flying, menus), Enter confirms and Esc backs out.",
+        target: Target::Mnk(MnkKnob::Layout),
+        choices: &[c("Darner", 0.0), c("PC", 1.0)],
+        when: When::Now,
+        env: Some("LARP_MNK_LAYOUT"),
+    },
+    Setting {
+        key: "mouse_camera",
+        page: Page::Picture,
+        label: "Mouse camera",
+        about: "Direct: the mouse turns the camera 1:1 (raw input). Stick: the mouse pushes the right stick, as a pad would, so the game's aim assist applies.",
+        target: Target::Mnk(MnkKnob::Camera),
+        choices: &[c("direct", 1.0), c("stick", 0.0)],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "mouse_sensitivity",
+        page: Page::Picture,
+        label: "Mouse sensitivity",
+        about: "How far the camera turns per mouse count, against the default (LARP_MOUSE_SENS). [ and ] still step it while playing.",
+        target: Target::Mnk(MnkKnob::Sensitivity),
+        choices: SENSITIVITY,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "mouse_invert_y",
+        page: Page::Picture,
+        label: "Invert mouse Y",
+        about: "Mouse forward looks down.",
+        target: Target::Mnk(MnkKnob::InvertY),
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("LARP_MOUSE_INVERT_Y"),
+    },
+    Setting {
+        key: "wheel_sensitivity",
+        page: Page::Picture,
+        label: "Weapon wheel sensitivity",
+        about: "How far the mouse moves the weapon wheel's pick, against the default (LARP_WHEEL_SENS).",
+        target: Target::Mnk(MnkKnob::WheelSensitivity),
+        choices: SENSITIVITY,
+        when: When::Now,
+        env: None,
     },
     Setting {
         key: "scaling_mode",
