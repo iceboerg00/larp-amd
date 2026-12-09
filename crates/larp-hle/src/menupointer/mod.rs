@@ -1258,7 +1258,10 @@ unsafe fn tick(base: usize, st: &mut State, root: u64, thread: u32) {
             let vertical = !(row == -1 && column != -1);
             if let Some(container) = container.filter(|_| vertical) {
                 // SAFETY: as above; a live widget.
-                let view = widget_rect(base, container);
+                let own = widget_rect(base, container);
+                // The list's widget can be its whole content (taller than the
+                // screen): what shows is at most the screen's canvas.
+                let view = clip_rect(own, r.canvas);
                 let rows: Vec<(u64, [f32; 4])> =
                     r.items.iter().filter(|i| i.leaf == leaf).map(|i| (i.widget, i.rect)).collect();
                 if let Some(target) = page_target(&rows, view, wheel) {
@@ -1266,6 +1269,7 @@ unsafe fn tick(base: usize, st: &mut State, root: u64, thread: u32) {
                     // SAFETY: the owner thread; the bytes matched at install; both widgets of this look.
                     std::mem::transmute::<usize, BringFn>(base + BRING_INTO_VIEW)(container, target, 1);
                     WHEEL_PAGE_SCROLLS.fetch_add(1, Ordering::Relaxed);
+                    wheel_note(&format!("page: wheel {wheel} rows {} view {view:?} target {target:#x}", rows.len()));
                     // The rows moved under a still mouse: the hover takes the one there now.
                     HOVER_SUSPENDED.store(false, Ordering::Relaxed);
                     mouse_moved(pos);
@@ -1281,9 +1285,17 @@ unsafe fn tick(base: usize, st: &mut State, root: u64, thread: u32) {
                     }
                     return;
                 }
-                // No built row past the edge (a list that builds its rows as they
-                // come): the D-pad's step below, which builds and shows the next one.
+                // No row past the edge: the list's end (or it is all in view).
+                // The selection is never moved by the wheel here.
+                wheel_note(&format!(
+                    "no page target: wheel {wheel} rows {} own {own:?} canvas {:?} view {view:?} rects {:?}",
+                    rows.len(),
+                    r.canvas,
+                    rows.iter().map(|(_, r)| [r[1], r[3]]).collect::<Vec<_>>()
+                ));
+                return;
             }
+            wheel_note(&format!("not a vertical list (grid {column},{row}, container {container:?}): the D-pad step"));
         }
         if wheel != 0 {
             let leaf = r.items.iter().find(|i| i.widget == focus).map_or(r.nav, |i| i.leaf);

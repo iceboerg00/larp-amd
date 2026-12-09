@@ -26,6 +26,31 @@ pub(super) static BRING_OK: AtomicBool = AtomicBool::new(false);
 pub(super) const ROWS_PER_NOTCH: usize = 2;
 pub(super) static WHEEL_PAGE_SCROLLS: AtomicU64 = AtomicU64::new(0);
 
+/// `a` cut to `b` (`[x, y, w, h]`); `a` itself when they do not meet or `b` is not a rect.
+pub(super) fn clip_rect(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    if !(b[2] > 0.0 && b[3] > 0.0) {
+        return a;
+    }
+    let (x0, y0) = (a[0].max(b[0]), a[1].max(b[1]));
+    let (x1, y1) = ((a[0] + a[2]).min(b[0] + b[2]), (a[1] + a[3]).min(b[1] + b[3]));
+    if x1 > x0 && y1 > y0 { [x0, y0, x1 - x0, y1 - y0] } else { a }
+}
+
+/// What the wheel did, for a test run: `logs/menu_wheel.txt` (first 200 lines).
+pub(super) fn wheel_note(text: &str) {
+    use std::io::Write;
+    static LINES: AtomicU32 = AtomicU32::new(0);
+    if LINES.fetch_add(1, Ordering::Relaxed) >= 200 {
+        return;
+    }
+    let Some(dir) = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.parent()?.join("logs"))) else {
+        return;
+    };
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("menu_wheel.txt")) {
+        let _ = writeln!(f, "{text}");
+    }
+}
+
 pub(super) fn wheel_scrolls_pages() -> bool {
     static FOCUS: LazyLock<bool> = LazyLock::new(|| std::env::var_os("LARP_MENU_WHEEL").is_some_and(|v| v == "focus"));
     !*FOCUS && BRING_OK.load(Ordering::Relaxed)
