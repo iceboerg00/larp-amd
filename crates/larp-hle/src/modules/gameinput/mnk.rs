@@ -706,20 +706,7 @@ pub(crate) fn on_raw_input(lparam: isize) {
     if (mouse.usFlags & MOUSE_MOVE_ABSOLUTE) == 0 {
         RAW_DX.fetch_add(mouse.lLastX, Ordering::Relaxed);
         RAW_DY.fetch_add(mouse.lLastY, Ordering::Relaxed);
-        MOTION.fetch_add(mouse.lLastX.unsigned_abs() + mouse.lLastY.unsigned_abs(), Ordering::Relaxed);
     }
-}
-
-/// The mouse's motion in counts since [`take_mouse_activity`] last asked.
-static MOTION: AtomicU32 = AtomicU32::new(0);
-/// Counts of motion within one poll that mean the player moved the mouse, not a jitter.
-const MOTION_USED: u32 = 12;
-
-/// Whether the mouse was used since the last call: a button held, or moved more
-/// than a jitter (for the prompts that follow the device used last).
-pub(crate) fn take_mouse_activity() -> bool {
-    let moved = MOTION.swap(0, Ordering::Relaxed) >= MOTION_USED;
-    moved || (enabled() && LATCHED.load(Ordering::Relaxed) != 0)
 }
 
 /// Keeps the cursor inside the window's client area (1 px in).
@@ -882,7 +869,10 @@ fn mouse_pad(seat: VehicleSeat) -> PadState {
     if mmb {
         pad.buttons |= RIGHT_STICK;
     }
-    if seat == VehicleSeat::Driver {
+    // The PC layout's pilot: W and S are the throttle, so the mouse buttons are the
+    // bumpers as when driving (left: the aircraft's weapon, R1 there).
+    let bumpers = seat == VehicleSeat::Driver || (*PC_LAYOUT && seat == VehicleSeat::AircraftPilot);
+    if bumpers {
         if !wheel {
             if rmb {
                 pad.buttons |= LEFT_SHOULDER;
@@ -909,6 +899,7 @@ pub(super) fn pad(keys: &[KeyState]) -> PadState {
         let context = match seat {
             _ if in_menu => Context::Menu,
             VehicleSeat::Driver => Context::Driving,
+            VehicleSeat::AircraftPilot => Context::Flying,
             _ => Context::OnFoot,
         };
         pclayout::pad(keys, context, &mut lock(&PC_LATCH))

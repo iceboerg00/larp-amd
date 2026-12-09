@@ -151,23 +151,14 @@ pub fn run(
             }
             _ => None,
         };
-        // `auto` (or unset): the prompts follow the device used last, from the style above.
-        let follow = matches!(env_lc.as_deref(), None | Some("" | "auto"));
-        if style.is_some() || follow {
+        if let Some(style) = style {
             let label = match style {
-                Some(larp_game::prompts::Style::PlayStation) => "PlayStation symbols",
-                Some(larp_game::prompts::Style::KeyCaps) => "Keyboard key caps",
-                None => "Xbox pictures",
+                larp_game::prompts::Style::PlayStation => "PlayStation symbols",
+                larp_game::prompts::Style::KeyCaps => "Keyboard key caps",
             };
-            let label = if follow { format!("{label}, following the device used") } else { label.to_owned() };
             if let Some(b) = build {
                 match unsafe { larp_game::prompts::hook::install(&image, b.key_prompts, style) } {
-                    Ok(()) => {
-                        println!("prompts        {label}: hook placed");
-                        if follow {
-                            larp_hle::modules::gameinput::prompt_device::follow();
-                        }
-                    }
+                    Ok(()) => println!("prompts        {label}: hook placed"),
                     Err(refused) => println!("prompts        {label}: {refused}"),
                 }
             }

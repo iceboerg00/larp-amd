@@ -3,14 +3,22 @@
 //!
 //! The title reads a gamepad only, so every key still ends as a pad control. What
 //! changes is that the keys are read by what is on the screen ([`Context`]): a menu,
-//! on foot (also as a passenger and flying), or driving. In each context a key drives
-//! one thing, and keys that mean something only in play (Shift, R, E, Ctrl) do
+//! on foot (also as a passenger), driving, or flying. In each context a key drives
+//! one thing, and keys that mean something only in play (Shift, Ctrl, R, E) do
 //! nothing on a menu, so Shift no longer confirms and R no longer backs out.
+//!
+//! What each pad control does in each context follows the title's own control
+//! table (`uiSettingsGamepadControlsData`, standard layout, as larp-amd pull request
+//! 917 reads it): on foot A sprints, X jumps, Y interacts, B is melee/reload, RB
+//! covers, LS crouches; driving A is the handbrake, X the headlights, LS the horn, RB
+//! the vehicle's weapon, D-pad left the radio; flying RT and LT are the throttle, X
+//! and B yaw, the left stick pitches and rolls, LS the landing gear.
 //!
 //! The title's prompts are drawn once at the start with one key per control
 //! (`larp_game::prompts::use_bound_keys`), so the key a prompt names
-//! ([`prompt_keys`]) is one that drives that control in every context where it can:
-//! Enter is A and Backspace is B everywhere, Space is X, F is Y, Tab is LB, Q is RB.
+//! ([`prompt_keys`]) is one that drives that control in as many contexts as it can:
+//! Enter is A and Backspace is B everywhere, F is Y, Tab is LB, C is RS, V is View,
+//! P is Menu, the arrows are the D-pad.
 //!
 //! A key held while the context changes keeps the meaning it had when it went down
 //! ([`Latch`]): Esc opens the pause menu on foot and is B on a menu, and the Esc that
@@ -28,10 +36,12 @@ use super::{
 pub(crate) enum Context {
     /// A pause, map, shop, front-end or modal screen, or the F10 menu.
     Menu,
-    /// On foot, as a passenger, or flying.
+    /// On foot, or as a passenger.
     OnFoot,
     /// In a car's or a bike's driver's seat.
     Driving,
+    /// In an aircraft's pilot's seat.
+    Flying,
 }
 
 /// A key: a letter by its place on the keyboard (set 1 scan code, the US letter
@@ -68,17 +78,24 @@ const VK_LEFT: u8 = 0x25;
 const VK_UP: u8 = 0x26;
 const VK_RIGHT: u8 = 0x27;
 const VK_DOWN: u8 = 0x28;
+const VK_NUMPAD4: u8 = 0x64;
+const VK_NUMPAD5: u8 = 0x65;
+const VK_NUMPAD6: u8 = 0x66;
+const VK_NUMPAD8: u8 = 0x68;
 
+const Q: Key = Key::Place(0x10);
 const W: Key = Key::Place(0x11);
 const E: Key = Key::Place(0x12);
 const R: Key = Key::Place(0x13);
+const T: Key = Key::Place(0x14);
 const P: Key = Key::Place(0x19);
 const KEY_A: Key = Key::Place(0x1E);
 const S: Key = Key::Place(0x1F);
 const D: Key = Key::Place(0x20);
 const F: Key = Key::Place(0x21);
+const G: Key = Key::Place(0x22);
 const H: Key = Key::Place(0x23);
-const Q: Key = Key::Place(0x10);
+const Z: Key = Key::Place(0x2C);
 const C: Key = Key::Place(0x2E);
 const V: Key = Key::Place(0x2F);
 
@@ -86,10 +103,8 @@ const V: Key = Key::Place(0x2F);
 const EVERYWHERE: &[(Key, Out)] = &[
     (Key::Vk(VK_RETURN), Out::Button(A)),
     (Key::Vk(VK_BACK), Out::Button(B)),
-    (Key::Vk(VK_SPACE), Out::Button(X)),
     (F, Out::Button(Y)),
     (Key::Vk(VK_TAB), Out::Button(LEFT_SHOULDER)),
-    (Q, Out::Button(RIGHT_SHOULDER)),
     (C, Out::Button(RIGHT_STICK)),
     (V, Out::Button(VIEW)),
     (P, Out::Button(MENU)),
@@ -97,44 +112,80 @@ const EVERYWHERE: &[(Key, Out)] = &[
     (Key::Vk(VK_DOWN), Out::Button(DOWN)),
     (Key::Vk(VK_LEFT), Out::Button(LEFT)),
     (Key::Vk(VK_RIGHT), Out::Button(RIGHT)),
-    (KEY_A, Out::MoveLeft),
-    (D, Out::MoveRight),
 ];
 
-/// Menus: Esc backs out, W and S move the stick (the map's cursor), Page Up and
-/// Page Down are the triggers (the map's zoom). Shift, Ctrl, R and E do nothing.
+/// Menus: Esc backs out, WASD move the stick (the map's cursor), Space is the
+/// menu's X action, Q the next tab (Tab the previous), Page Up and Page Down the
+/// triggers (the map's zoom). Shift, Ctrl, R and E do nothing.
 const MENU_ONLY: &[(Key, Out)] = &[
     (Key::Vk(VK_ESCAPE), Out::Button(B)),
     (W, Out::MoveUp),
     (S, Out::MoveDown),
+    (KEY_A, Out::MoveLeft),
+    (D, Out::MoveRight),
+    (Key::Vk(VK_SPACE), Out::Button(X)),
+    (Q, Out::Button(RIGHT_SHOULDER)),
     (Key::Vk(VK_PRIOR), Out::Rt),
     (Key::Vk(VK_NEXT), Out::Lt),
 ];
 
-/// On foot: Shift sprints, Ctrl crouches, R reloads, E is the interaction button,
-/// Esc pauses. The mouse fires and aims (`super::mnk`).
+/// On foot: WASD move, Shift sprints, Space jumps, E interacts, R is melee/reload,
+/// Q covers, Ctrl crouches, T the phone, Z the radar, G detonates, Esc pauses. The
+/// mouse fires and aims (`super::mnk`).
 const ON_FOOT_ONLY: &[(Key, Out)] = &[
     (Key::Vk(VK_ESCAPE), Out::Button(MENU)),
     (W, Out::MoveUp),
     (S, Out::MoveDown),
+    (KEY_A, Out::MoveLeft),
+    (D, Out::MoveRight),
     (Key::Vk(VK_SHIFT), Out::Button(A)),
-    (Key::Vk(VK_CONTROL), Out::Button(LEFT_STICK)),
+    (Key::Vk(VK_SPACE), Out::Button(X)),
+    (E, Out::Button(Y)),
     (R, Out::Button(B)),
-    (E, Out::Button(RIGHT)),
+    (Q, Out::Button(RIGHT_SHOULDER)),
+    (Key::Vk(VK_CONTROL), Out::Button(LEFT_STICK)),
+    (T, Out::Button(UP)),
+    (Z, Out::Button(DOWN)),
+    (G, Out::Button(RIGHT)),
 ];
 
-/// Driving: W and S are throttle and brake, Shift and Ctrl lean (as in Darner),
-/// H is the left stick's click (the horn). The mouse buttons are the bumpers
-/// (`super::mnk`).
+/// Driving: W and S are throttle and brake, A and D steer, Space the handbrake,
+/// H the headlights, E the horn, Q the radio (D-pad left: tap indicates), Shift and
+/// Ctrl lean (as in Darner), T the phone. The mouse buttons are the bumpers: left
+/// the vehicle's weapon (`super::mnk`).
 const DRIVING_ONLY: &[(Key, Out)] = &[
     (Key::Vk(VK_ESCAPE), Out::Button(MENU)),
     (W, Out::Rt),
     (S, Out::Lt),
+    (KEY_A, Out::MoveLeft),
+    (D, Out::MoveRight),
+    (Key::Vk(VK_SPACE), Out::Button(A)),
+    (H, Out::Button(X)),
+    (E, Out::Button(LEFT_STICK)),
+    (R, Out::Button(B)),
+    (Q, Out::Button(LEFT)),
     (Key::Vk(VK_SHIFT), Out::MoveUp),
     (Key::Vk(VK_CONTROL), Out::MoveDown),
-    (H, Out::Button(LEFT_STICK)),
-    (R, Out::Button(B)),
-    (E, Out::Button(RIGHT)),
+    (T, Out::Button(UP)),
+];
+
+/// Flying: W and S the throttle, A and D yaw, the number pad's 8, 5, 4 and 6
+/// pitch and roll (the left stick), Space and the left mouse button the weapon,
+/// G the landing gear, Q the radio, T the phone.
+const FLYING_ONLY: &[(Key, Out)] = &[
+    (Key::Vk(VK_ESCAPE), Out::Button(MENU)),
+    (W, Out::Rt),
+    (S, Out::Lt),
+    (KEY_A, Out::Button(X)),
+    (D, Out::Button(B)),
+    (Key::Vk(VK_NUMPAD8), Out::MoveUp),
+    (Key::Vk(VK_NUMPAD5), Out::MoveDown),
+    (Key::Vk(VK_NUMPAD4), Out::MoveLeft),
+    (Key::Vk(VK_NUMPAD6), Out::MoveRight),
+    (Key::Vk(VK_SPACE), Out::Button(RIGHT_SHOULDER)),
+    (G, Out::Button(LEFT_STICK)),
+    (Q, Out::Button(LEFT)),
+    (T, Out::Button(UP)),
 ];
 
 fn only(context: Context) -> &'static [(Key, Out)] {
@@ -142,6 +193,7 @@ fn only(context: Context) -> &'static [(Key, Out)] {
         Context::Menu => MENU_ONLY,
         Context::OnFoot => ON_FOOT_ONLY,
         Context::Driving => DRIVING_ONLY,
+        Context::Flying => FLYING_ONLY,
     }
 }
 
@@ -214,7 +266,7 @@ pub(crate) fn prompt_keys() -> Vec<(PadControl, Vec<u8>)> {
         (PadControl::A, vec![VK_RETURN, VK_SHIFT]),
         (PadControl::B, vec![VK_BACK, b'R']),
         (PadControl::X, vec![VK_SPACE]),
-        (PadControl::Y, vec![b'F']),
+        (PadControl::Y, vec![b'F', b'E']),
         (PadControl::LeftShoulder, vec![VK_TAB]),
         (PadControl::RightShoulder, vec![b'Q']),
         (PadControl::LeftStick, vec![VK_CONTROL]),
@@ -224,7 +276,7 @@ pub(crate) fn prompt_keys() -> Vec<(PadControl, Vec<u8>)> {
         (PadControl::Up, vec![VK_UP]),
         (PadControl::Down, vec![VK_DOWN]),
         (PadControl::Left, vec![VK_LEFT]),
-        (PadControl::Right, vec![b'E', VK_RIGHT]),
+        (PadControl::Right, vec![VK_RIGHT]),
         (PadControl::LeftTrigger, vec![2]),
         (PadControl::RightTrigger, vec![1]),
         (PadControl::LeftStickLeft, vec![b'A']),
@@ -250,6 +302,28 @@ mod tests {
         pad(keys, context, &mut Latch::default())
     }
 
+    const ALL: [Context; 4] = [Context::Menu, Context::OnFoot, Context::Driving, Context::Flying];
+
+    #[test]
+    fn driving_space_is_the_handbrake_h_the_lights_e_the_horn() {
+        let keys = |k: KeyState| once(&[k], Context::Driving).buttons;
+        assert_eq!(keys(vk(VK_SPACE)), A);
+        assert_eq!(keys(place(0x23, b'H')), X);
+        assert_eq!(keys(place(0x12, b'E')), LEFT_STICK);
+        assert_eq!(keys(place(0x10, b'Q')), LEFT);
+    }
+
+    #[test]
+    fn flying_w_and_s_throttle_a_and_d_yaw_the_numpad_steers() {
+        let w = once(&[place(0x11, b'W')], Context::Flying);
+        assert_eq!((w.right_trigger, w.left_y), (1.0, 0.0));
+        assert_eq!(once(&[place(0x1E, b'A')], Context::Flying).buttons, X);
+        assert_eq!(once(&[place(0x20, b'D')], Context::Flying).buttons, B);
+        let pitch = once(&[vk(VK_NUMPAD8), vk(VK_NUMPAD4)], Context::Flying);
+        assert_eq!((pitch.left_y, pitch.left_x), (1.0, -1.0));
+        assert_eq!(once(&[place(0x22, b'G')], Context::Flying).buttons, LEFT_STICK);
+    }
+
     #[test]
     fn shift_sprints_on_foot_and_does_not_confirm_on_a_menu() {
         assert_eq!(once(&[vk(0xA0)], Context::OnFoot).buttons, A);
@@ -258,7 +332,7 @@ mod tests {
 
     #[test]
     fn enter_and_backspace_are_a_and_b_everywhere() {
-        for context in [Context::Menu, Context::OnFoot, Context::Driving] {
+        for context in ALL {
             assert_eq!(once(&[vk(VK_RETURN)], context).buttons, A);
             assert_eq!(once(&[vk(VK_BACK)], context).buttons, B);
         }
@@ -268,7 +342,7 @@ mod tests {
     fn r_and_e_do_nothing_on_a_menu() {
         let keys = [place(0x13, b'R'), place(0x12, b'E')];
         assert_eq!(once(&keys, Context::Menu), PadState::default());
-        assert_eq!(once(&keys, Context::OnFoot).buttons, B | RIGHT);
+        assert_eq!(once(&keys, Context::OnFoot).buttons, B | Y);
     }
 
     #[test]
@@ -301,7 +375,7 @@ mod tests {
 
     #[test]
     fn no_key_drives_two_things_in_one_context() {
-        for context in [Context::Menu, Context::OnFoot, Context::Driving] {
+        for context in ALL {
             let all: Vec<_> = EVERYWHERE.iter().chain(only(context)).collect();
             for (i, (key, _)) in all.iter().enumerate() {
                 assert!(

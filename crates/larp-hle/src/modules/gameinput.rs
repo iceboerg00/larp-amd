@@ -237,53 +237,6 @@ fn fallback(keys: &[KeyState]) -> PadState {
 
 /// A pad with the keyboard's stand-in state on top: its buttons added, and
 /// a trigger or stick the keys drive taking the keys' value while held.
-/// The prompts follow the device used last (`LARP_PROMPTS=auto`, after
-/// [`prompt_device::follow`]): a host pad's press or stick (the Xbox pictures, or a
-/// PlayStation pad's symbols), or a key, a mouse button or the mouse moved (key caps).
-pub mod prompt_device {
-    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-
-    use super::{KeyState, PADS, PadState};
-
-    static FOLLOW: AtomicBool = AtomicBool::new(false);
-    /// 0 not known yet, 1 a pad, 2 the keyboard and mouse.
-    static LAST: AtomicU8 = AtomicU8::new(0);
-
-    /// From now on the prompts follow the device used last.
-    pub fn follow() {
-        FOLLOW.store(true, Ordering::Relaxed);
-    }
-
-    /// Which device a poll was used on: 1 a pad, 2 the keyboard and mouse, 0 neither
-    /// or both (the prompts stay as they are).
-    pub(super) fn used(pad: bool, keyboard: bool) -> u8 {
-        match (pad, keyboard) {
-            (true, false) => 1,
-            (false, true) => 2,
-            _ => 0,
-        }
-    }
-
-    pub(super) fn track(pads: &[Option<PadState>; PADS], keys: &[KeyState]) {
-        if !FOLLOW.load(Ordering::Relaxed) {
-            return;
-        }
-        let pad = pads.iter().flatten().any(PadState::pressed);
-        let keyboard = !keys.is_empty() || super::mnk::take_mouse_activity();
-        let now = used(pad, keyboard);
-        if now == 0 || LAST.swap(now, Ordering::Relaxed) == now {
-            return;
-        }
-        use larp_game::prompts::Style;
-        let style = match now {
-            2 => Some(Style::KeyCaps),
-            _ if super::playstation_pad_present() => Some(Style::PlayStation),
-            _ => None,
-        };
-        larp_game::prompts::hook::set_live(style);
-    }
-}
-
 fn with_keys(pad: PadState, keys: &PadState) -> PadState {
     let or = |pad: f32, key: f32| if key != 0.0 { key } else { pad };
     PadState {
@@ -776,7 +729,6 @@ impl State {
     ) -> Vec<Event> {
         let now = now();
         let mut events = std::mem::take(&mut self.pending);
-        prompt_device::track(&pads, &keys);
         let any_pad = pads.iter().any(Option::is_some);
         // Until a host pad has pressed something: with a pad in the user's
         // hands the keyboard is a keyboard.
