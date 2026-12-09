@@ -1262,14 +1262,27 @@ unsafe fn tick(base: usize, st: &mut State, root: u64, thread: u32) {
                 // The list's widget can be its whole content (taller than the
                 // screen): what shows is at most the screen's canvas.
                 let view = clip_rect(own, r.canvas);
-                let rows: Vec<(u64, [f32; 4])> =
-                    r.items.iter().filter(|i| i.leaf == leaf).map(|i| (i.widget, i.rect)).collect();
+                // Only rows the list shows (a list that reuses its rows keeps the
+                // spare ones hidden; those are never handed to the title).
+                let rows: Vec<(u64, [f32; 4])> = r
+                    .items
+                    .iter()
+                    .filter(|i| i.leaf == leaf && widget_visible(i.widget))
+                    .map(|i| (i.widget, i.rect))
+                    .collect();
                 if let Some(target) = page_target(&rows, view, wheel) {
+                    // Written before the call: if the title stops in it, the file says where.
+                    wheel_note(&format!(
+                        "bring: wheel {wheel} container {container:#x} vt {:#x} target {target:#x} vt {:#x} rows {} view {view:?}",
+                        rd::<u64>(container).wrapping_sub(base as u64),
+                        rd::<u64>(target).wrapping_sub(base as u64),
+                        rows.len()
+                    ));
                     type BringFn = unsafe extern "C" fn(u64, u64, u8);
                     // SAFETY: the owner thread; the bytes matched at install; both widgets of this look.
                     std::mem::transmute::<usize, BringFn>(base + BRING_INTO_VIEW)(container, target, 1);
                     WHEEL_PAGE_SCROLLS.fetch_add(1, Ordering::Relaxed);
-                    wheel_note(&format!("page: wheel {wheel} rows {} view {view:?} target {target:#x}", rows.len()));
+                    wheel_note("  done");
                     // The rows moved under a still mouse: the hover takes the one there now.
                     HOVER_SUSPENDED.store(false, Ordering::Relaxed);
                     mouse_moved(pos);
