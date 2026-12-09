@@ -68,6 +68,12 @@ enum Out {
     Rt,
 }
 
+/// The middle mouse button (as Windows names it; `super::mnk` gives it as a key).
+pub(crate) const VK_MBUTTON: u8 = 0x04;
+/// The mouse wheel a notch up and down: not Windows keys (0x0A and 0x0B are
+/// reserved there); `super::mnk` gives a notch as a short press of these.
+pub(crate) const VK_WHEEL_UP: u8 = 0x0A;
+pub(crate) const VK_WHEEL_DOWN: u8 = 0x0B;
 const VK_BACK: u8 = 0x08;
 const VK_TAB: u8 = 0x09;
 const VK_RETURN: u8 = 0x0D;
@@ -146,6 +152,8 @@ pub(crate) const ACTIONS: &[Action] = &[
     act("crouch", "Crouch", &[OnFoot], b(LEFT_STICK), Key::Vk(VK_CONTROL)),
     act("weapon_wheel", "Weapon wheel", PLAY, b(LEFT_SHOULDER), Key::Vk(VK_TAB)),
     act("look_behind", "Look behind", PLAY, b(RIGHT_STICK), C),
+    // Both sticks pressed together, the title's focus (shown as L3 + R3).
+    act("focus", "Focus", PLAY, b(LEFT_STICK | RIGHT_STICK), Key::Vk(VK_MBUTTON)),
     act("radar", "Expand radar", &[OnFoot], b(DOWN), Z),
     act("detonate", "Detonate", &[OnFoot], b(RIGHT), G),
     act("map", "Map", ALL, b(VIEW), M),
@@ -179,6 +187,8 @@ pub(crate) const ACTIONS: &[Action] = &[
     act("menu_y", "Menu option (Y)", &[Menu], b(Y), F),
     act("tab_left", "Previous tab", &[Menu], b(LEFT_SHOULDER), Q),
     act("tab_right", "Next tab", &[Menu], b(RIGHT_SHOULDER), E),
+    act("map_zoom_in", "Map zoom in", &[Menu], Out::Rt, Key::Vk(VK_PRIOR)),
+    act("map_zoom_out", "Map zoom out", &[Menu], Out::Lt, Key::Vk(VK_NEXT)),
     // Fixed: the phone's select and back in play (it is not seen as a menu), the
     // arrows as the D-pad, P as the pause button, the menus' stick and triggers.
     fixed("phone_select", PLAY, b(A), Key::Vk(VK_RETURN)),
@@ -193,8 +203,10 @@ pub(crate) const ACTIONS: &[Action] = &[
     fixed("menu_down", &[Menu], Out::MoveDown, S),
     fixed("menu_left", &[Menu], Out::MoveLeft, KEY_A),
     fixed("menu_right", &[Menu], Out::MoveRight, D),
-    fixed("menu_zoom_in", &[Menu], Out::Rt, Key::Vk(VK_PRIOR)),
-    fixed("menu_zoom_out", &[Menu], Out::Lt, Key::Vk(VK_NEXT)),
+    // The middle button on the map: R3, its 2D / 3D switch.
+    fixed("map_view", &[Menu], b(RIGHT_STICK), Key::Vk(VK_MBUTTON)),
+    fixed("map_zoom_in_wheel", &[Menu], Out::Rt, Key::Vk(VK_WHEEL_UP)),
+    fixed("map_zoom_out_wheel", &[Menu], Out::Lt, Key::Vk(VK_WHEEL_DOWN)),
 ];
 
 /// The keys in use: [`ACTIONS`]' own, or what `pc_bindings.ini` gives.
@@ -258,6 +270,11 @@ pub(crate) fn key_name(key: Key) -> String {
     match key {
         Key::Place(scan) => us_char(scan).map_or_else(|| format!("key {scan:#x}"), |c| char::from(c).to_string()),
         Key::Vk(vk) => match vk {
+            VK_MBUTTON => "Middle mouse".into(),
+            0x05 => "Mouse 4".into(),
+            0x06 => "Mouse 5".into(),
+            VK_WHEEL_UP => "Wheel up".into(),
+            VK_WHEEL_DOWN => "Wheel down".into(),
             VK_BACK => "Backspace".into(),
             VK_TAB => "Tab".into(),
             VK_RETURN => "Enter".into(),
@@ -458,6 +475,8 @@ pub(crate) fn pad(held: &[KeyState], now: Context, latch: &mut Latch) -> PadStat
 fn prompt_byte(key: Key) -> Option<u8> {
     match key {
         Key::Place(scan) => us_char(scan),
+        // The mouse has no key cap to show.
+        Key::Vk(VK_MBUTTON | 0x05 | 0x06 | VK_WHEEL_UP | VK_WHEEL_DOWN) => None,
         Key::Vk(vk) => Some(vk),
     }
 }

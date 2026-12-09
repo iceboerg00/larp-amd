@@ -999,6 +999,60 @@ pub(crate) fn on_button(message: u32) -> bool {
     false
 }
 
+/// The side mouse buttons (`WM_XBUTTONDOWN` / `UP`; `which` 1 or 2), for the PC
+/// layout's keys.
+pub(crate) fn on_xbutton(which: u16, down: bool) {
+    let bit = match which {
+        1 => 1 << 5,
+        2 => 1 << 6,
+        _ => return,
+    };
+    if down {
+        LATCHED.fetch_or(bit, Ordering::Relaxed);
+    } else {
+        LATCHED.fetch_and(!bit, Ordering::Relaxed);
+    }
+}
+
+/// The wheel turned (`WM_MOUSEWHEEL`, in 120ths of a notch): the PC layout sees a
+/// short press of wheel up or down per notch.
+pub(crate) fn on_wheel(delta: i16) {
+    let notches = (i32::from(delta) / 120).clamp(-8, 8);
+    if notches == 0 {
+        return;
+    }
+    let mut w = lock(&WHEEL_PRESS);
+    let until = Instant::now() + WHEEL_PRESS_TIME * notches.unsigned_abs();
+    *w = Some((notches > 0, until));
+}
+
+/// How long one wheel notch holds its key.
+const WHEEL_PRESS_TIME: std::time::Duration = std::time::Duration::from_millis(120);
+/// The wheel's key now held: up or down, until when.
+static WHEEL_PRESS: Mutex<Option<(bool, Instant)>> = Mutex::new(None);
+
+/// The mouse buttons other than left and right, and the wheel, as keys of the PC
+/// layout (so they can be bound; left and right stay fire and aim).
+fn mouse_keys() -> Vec<KeyState> {
+    let held = LATCHED.load(Ordering::Relaxed) & !SWALLOWED.load(Ordering::Relaxed);
+    let mut out = Vec::new();
+    let key = |vk: u8| KeyState { scan_code: 0, code_point: 0, virtual_key: vk, dead_key: false };
+    for (bit, vk) in [(1 << 4, pclayout::VK_MBUTTON), (1 << 5, 0x05), (1 << 6, 0x06)] {
+        if held & bit != 0 {
+            out.push(key(vk));
+        }
+    }
+    let mut w = lock(&WHEEL_PRESS);
+    match *w {
+        Some((up, until)) if Instant::now() < until => {
+            out.push(key(if up { pclayout::VK_WHEEL_UP } else { pclayout::VK_WHEEL_DOWN }))
+        }
+        Some(_) => *w = None,
+        None => {}
+    }
+    out
+}
+
 /// The window lost the focus: no button-up messages are coming.
 pub(crate) fn on_focus_lost() {
     LATCHED.store(0, Ordering::Relaxed);
@@ -1052,7 +1106,8 @@ fn mouse_pad(seat: VehicleSeat) -> PadState {
     }
     let held = LATCHED.load(Ordering::Relaxed) & !SWALLOWED.load(Ordering::Relaxed);
     let (lmb, rmb, mmb) = (held & 1 << 1 != 0, held & 1 << 2 != 0, held & 1 << 4 != 0);
-    if mmb {
+    // The PC layout takes the middle button as a key (focus).
+    if mmb && !pc_layout() {
         pad.buttons |= RIGHT_STICK;
     }
     // The PC layout's pilot: W and S are the throttle, so the mouse buttons are the
@@ -1077,6 +1132,13 @@ fn mouse_pad(seat: VehicleSeat) -> PadState {
 /// One poll's stand-in pad from the keys and the mouse; also takes the mouse
 /// or lets it go for what is on the screen.
 pub(super) fn pad(keys: &[KeyState]) -> PadState {
+    let with_mouse;
+    let keys = if pc_layout() {
+        with_mouse = [keys, &mouse_keys()].concat();
+        &with_mouse[..]
+    } else {
+        keys
+    };
     if take_rebind_key(keys) {
         return PadState::default();
     }
