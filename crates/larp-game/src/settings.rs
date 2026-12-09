@@ -37,6 +37,9 @@ pub enum MnkKnob {
     InvertY,
     /// The weapon wheel's pull per mouse count, a factor of the default.
     WheelSensitivity,
+    /// The focus key presses the View button (1, for the title's single-button
+    /// Focus option) or L3 + R3 together (0).
+    FocusKey,
 }
 
 /// What an option sets.
@@ -111,6 +114,7 @@ impl Target {
             Target::Mnk(MnkKnob::Camera) => Some("direct"),
             Target::Mnk(MnkKnob::Sensitivity | MnkKnob::WheelSensitivity) => Some("10"),
             Target::Mnk(MnkKnob::InvertY) => Some("off"),
+            Target::Mnk(MnkKnob::FocusKey) => Some("on"),
         }
     }
 
@@ -514,6 +518,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: SWITCH,
         when: When::Now,
         env: Some("LARP_MOUSE_INVERT_Y"),
+    },
+    Setting {
+        key: "mnk_focus_single",
+        page: Page::Picture,
+        label: "Focus on one key",
+        about: "The focus key (middle mouse) presses the View button, as the game's Settings > Gameplay > Focus set to its single-button choice wants. Off: it presses L3 + R3 together (the game's default Focus).",
+        target: Target::Mnk(MnkKnob::FocusKey),
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("LARP_MNK_FOCUS_SINGLE"),
     },
     Setting {
         key: "wheel_sensitivity",

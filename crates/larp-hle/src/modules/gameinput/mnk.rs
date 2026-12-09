@@ -154,6 +154,7 @@ pub fn set_knob(knob: MnkKnob, value: Option<f64>) {
             value.map_or_else(|| var_is("LARP_MOUSE_INVERT_Y", "1"), |v| v >= 0.5),
             Ordering::Relaxed,
         ),
+        MnkKnob::FocusKey => pclayout::set_focus_single(value.is_none_or(|v| v >= 0.5)),
         MnkKnob::WheelSensitivity => {
             let next = (*BASE_WHEEL_SENS * value.unwrap_or(1.0) as f32).clamp(MIN_WHEEL_SENS, MAX_WHEEL_SENS);
             WHEEL_SENS_BITS.store(next.to_bits(), Ordering::Relaxed);

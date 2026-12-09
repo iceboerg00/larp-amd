@@ -166,6 +166,7 @@ const MNK_ENTRIES: &[DisplayEntry] = &[
     DisplayEntry { key: "mouse_camera", kind: WidgetKind::Stepper },
     DisplayEntry { key: "mouse_sensitivity", kind: WidgetKind::Slider { default: 10 } },
     DisplayEntry { key: "mouse_invert_y", kind: SWITCH_TOGGLE },
+    DisplayEntry { key: "mnk_focus_single", kind: WidgetKind::Toggle { off_idx: 1, on_idx: 2, default_on: true } },
     DisplayEntry { key: "wheel_sensitivity", kind: WidgetKind::Slider { default: 10 } },
 ];
 
@@ -1406,7 +1407,7 @@ mod tests {
         let keys: Vec<_> = items.iter().filter(|it| it.group == mnk).map(|it| it.key).collect();
         assert_eq!(
             keys,
-            ["darner_mouse", "mnk_layout", "mouse_camera", "mouse_sensitivity", "mouse_invert_y", "wheel_sensitivity"]
+            ["darner_mouse", "mnk_layout", "mouse_camera", "mouse_sensitivity", "mouse_invert_y", "mnk_focus_single", "wheel_sensitivity"]
         );
         let sens = items.iter().find(|it| it.key == "mouse_sensitivity").unwrap();
         // Default plus the twenty levels.

@@ -1958,10 +1958,15 @@ fn client_norm(hwnd: HWND, x: i32, y: i32) -> Option<[f32; 2]> {
 /// mouse moves again at least [`WHEEL_HOVER_HOLD_US`] after it.
 static LAST_WHEEL_US: AtomicU64 = AtomicU64::new(0);
 const WHEEL_HOVER_HOLD_US: u64 = 300_000;
+/// After the wheel, the mouse's next position is the new anchor (a hand resting
+/// on the mouse jitters), and only a move this far gives the hover back.
+static REANCHOR: AtomicBool = AtomicBool::new(false);
+const WHEEL_MOVE_PX: i32 = 24;
 
 /// A wheel notch arrived (the window's thread).
 pub(crate) fn wheel_seen() {
     LAST_WHEEL_US.store(now_us(), Ordering::Relaxed);
+    REANCHOR.store(true, Ordering::Relaxed);
     suspend_hover("wheel");
 }
 
@@ -1981,11 +1986,16 @@ pub(crate) fn on_message(hwnd: HWND, message: u32, wparam: usize, lparam: isize)
                 if menu_on() {
                     // Only a real move (a few pixels from the last one used)
                     // retargets the hover; it also resumes it after wheel/keys.
+                    if REANCHOR.swap(false, Ordering::Relaxed) {
+                        ANCHOR.store(((x as u32 as u64) << 32) | u64::from(y as u32), Ordering::Relaxed);
+                    }
                     let packed = ANCHOR.load(Ordering::Relaxed);
                     let (ax, ay) = ((packed >> 32) as i32, packed as u32 as i32);
+                    // After the wheel the hover waits for a deliberate move.
+                    let threshold = if HOVER_SUSPENDED.load(Ordering::Relaxed) { WHEEL_MOVE_PX } else { MOVE_THRESHOLD_PX };
                     let real = packed == u64::MAX
-                        || (x - ax).abs() >= MOVE_THRESHOLD_PX
-                        || (y - ay).abs() >= MOVE_THRESHOLD_PX;
+                        || (x - ax).abs() >= threshold
+                        || (y - ay).abs() >= threshold;
                     // larp-amd: not while the wheel scrolls, nor for 0.3 s after it stops.
                     let wheel_quiet = now_us().saturating_sub(LAST_WHEEL_US.load(Ordering::Relaxed)) >= WHEEL_HOVER_HOLD_US;
                     if real && wheel_quiet {

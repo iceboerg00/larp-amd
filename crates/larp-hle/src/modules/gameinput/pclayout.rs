@@ -25,6 +25,7 @@
 //! that opened it does not also back out of it.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard, RwLock};
 
 use larp_core::pad::PadControl;
@@ -455,6 +456,18 @@ impl Latch {
     }
 }
 
+/// The focus key presses View (the title's single-button Focus) or L3 + R3.
+static FOCUS_SINGLE: AtomicBool = AtomicBool::new(true);
+
+pub(crate) fn set_focus_single(on: bool) {
+    FOCUS_SINGLE.store(on, Ordering::Relaxed);
+}
+
+/// What `action` presses now (the focus key follows [`FOCUS_SINGLE`]).
+fn out_of(action: &Action) -> Out {
+    if action.id == "focus" && FOCUS_SINGLE.load(Ordering::Relaxed) { Out::Button(VIEW) } else { action.out }
+}
+
 /// The keys' pad in `now`'s context.
 pub(crate) fn pad(held: &[KeyState], now: Context, latch: &mut Latch) -> PadState {
     let bound = keys();
@@ -465,7 +478,7 @@ pub(crate) fn pad(held: &[KeyState], now: Context, latch: &mut Latch) -> PadStat
             if !action.contexts.contains(&context) || !is(bound_key, key) {
                 continue;
             }
-            match action.out {
+            match out_of(action) {
                 Out::Button(bit) => pad.buttons |= bit,
                 Out::MoveUp => up = 1.0,
                 Out::MoveDown => down = 1.0,
@@ -542,7 +555,7 @@ fn prompt_keys_in(order: &[Context]) -> Vec<(PadControl, Vec<u8>)> {
                 if action.rebind != rebind || !action.contexts.contains(&context) {
                     continue;
                 }
-                if let (Some(control), Some(byte)) = (control_of(action.out), prompt_byte(key)) {
+                if let (Some(control), Some(byte)) = (control_of(out_of(action)), prompt_byte(key)) {
                     add(control, byte);
                 }
             }
@@ -606,8 +619,11 @@ mod tests {
         assert_eq!(button(vk(VK_LBUTTON), Menu), A);
         assert_eq!(button(vk(VK_RBUTTON), Menu), B);
         assert_eq!(button(vk(VK_LBUTTON), OnFoot), 0, "left click is the mouse's own in play");
-        assert_eq!(button(vk(VK_MBUTTON), OnFoot), LEFT_STICK | RIGHT_STICK, "focus");
+        assert_eq!(button(vk(VK_MBUTTON), OnFoot), VIEW, "focus on one key (the default)");
+        set_focus_single(false);
+        assert_eq!(button(vk(VK_MBUTTON), OnFoot), LEFT_STICK | RIGHT_STICK, "focus as L3 + R3");
         assert_eq!(button(vk(VK_MBUTTON), Driving), LEFT_STICK | RIGHT_STICK, "focus");
+        set_focus_single(true);
         assert_eq!(button(vk(VK_MBUTTON), Menu), RIGHT_STICK, "the map's 2D / 3D");
         assert_eq!(once(&[vk(VK_PRIOR)], Menu).right_trigger, 1.0, "map zoom in");
     }
