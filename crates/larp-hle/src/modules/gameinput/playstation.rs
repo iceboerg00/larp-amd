@@ -106,15 +106,55 @@ pub(super) mod title_presets {
     }
 }
 
-/// `LARP_DS_TRIGGERS=1`: forward the title's DualSense effects & trigger rumble.
-/// `LARP_DS_TRIGGERS=2`: fixed strong feedback test on both triggers.
-/// `LARP_DS_TRIGGERS=3`: the title's PlayStation preset demo (left = brake curve, right = rifle break).
+/// `LARP_DS_TRIGGERS`: `0`/`off` keeps the title's triggers; `1` forwards the
+/// title's DualSense effects & trigger rumble; `2` runs the fixed strong-feedback
+/// test on both triggers; `3` runs the title's PlayStation preset demo (left =
+/// brake curve, right = rifle break); unset or `auto` turns the hook on only
+/// while a PlayStation pad is connected, as upstream larp defaults.
+/// Any other value is read as `auto` and logged once.
+fn trigger_setting() -> Option<bool> {
+    match std::env::var("LARP_DS_TRIGGERS").as_deref().ok() {
+        Some(raw) => parse_trigger_setting(raw),
+        None => None,
+    }
+}
+
+/// Read one `LARP_DS_TRIGGERS` value: `0`/`off` off, `1`/`2`/`3`/`on` on,
+/// anything else (including unset) `auto`. Trimmed, case-insensitive.
+fn parse_trigger_setting(raw: &str) -> Option<bool> {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower == "0" || lower == "off" {
+        Some(false)
+    } else if lower == "1" || lower == "2" || lower == "3" || lower == "on" {
+        Some(true)
+    } else {
+        if !lower.is_empty() && lower != "auto" {
+            tracing::warn!("adaptive triggers: LARP_DS_TRIGGERS={lower} is not a known value, reading auto");
+        }
+        None
+    }
+}
+
+/// The hook's on/off from an explicit `LARP_DS_TRIGGERS` setting and whether
+/// a PlayStation pad is connected: an explicit value wins, else `auto`.
+pub(super) fn resolve_enabled(setting: Option<bool>, pad_present: bool) -> bool {
+    match setting {
+        Some(on) => on,
+        None => pad_present,
+    }
+}
+
+/// The pad's own `auto` check, kept off non-Windows builds where the HID
+/// device paths are not read.
+#[cfg(windows)]
+fn pad_auto() -> bool { present() }
+
+#[cfg(not(windows))]
+fn pad_auto() -> bool { false }
+
 pub(super) fn enabled() -> bool {
     static ENABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-        matches!(
-            std::env::var("LARP_DS_TRIGGERS").as_deref(),
-            Ok("1" | "2" | "3")
-        )
+        resolve_enabled(trigger_setting(), pad_auto())
     });
     *ENABLED
 }
@@ -410,8 +450,9 @@ const APPLY_SLOT_RVA: usize = 0x65f1cf0;
 const IMAGE_MAX: usize = 0xb06c200;
 
 /// Points the title's pad apply at [`apply_hook`], which forwards the effects
-/// it builds and then runs the original. Only with `LARP_DS_TRIGGERS=1`,
-/// and only when the slot still holds the expected function.
+/// it builds and then runs the original. Only when `enabled()` (`auto` by
+/// default: on with a PlayStation pad connected), and only when the slot still
+/// holds the expected function.
 #[cfg(windows)]
 pub(super) fn install_hook() {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -1492,6 +1533,25 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn trigger_setting_reads_the_documented_values() {
+        assert_eq!(parse_trigger_setting(" 1 "), Some(true));
+        assert_eq!(parse_trigger_setting("on"), Some(true));
+        assert_eq!(parse_trigger_setting("OFF"), Some(false));
+        assert_eq!(parse_trigger_setting("0"), Some(false));
+        assert_eq!(parse_trigger_setting("auto"), None);
+        assert_eq!(parse_trigger_setting(""), None);
+        assert_eq!(parse_trigger_setting("yes"), None);
+    }
+
+    #[test]
+    fn auto_turns_the_hook_on_only_with_a_playstation_pad() {
+        assert_eq!(resolve_enabled(None, true), true);
+        assert_eq!(resolve_enabled(None, false), false);
+        assert_eq!(resolve_enabled(Some(true), false), true);
+        assert_eq!(resolve_enabled(Some(false), true), false);
+    }
 
     #[test]
     fn automatic_input_prefers_the_remapper_in_any_slot_and_falls_back_to_hid() {
