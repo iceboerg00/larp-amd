@@ -70,10 +70,14 @@ enum Out {
 
 /// The middle mouse button (as Windows names it; `super::mnk` gives it as a key).
 pub(crate) const VK_MBUTTON: u8 = 0x04;
-/// The mouse wheel a notch up and down: not Windows keys (0x0A and 0x0B are
-/// reserved there); `super::mnk` gives a notch as a short press of these.
-pub(crate) const VK_WHEEL_UP: u8 = 0x0A;
-pub(crate) const VK_WHEEL_DOWN: u8 = 0x0B;
+/// Left and right click, given as keys on a menu only (select and back).
+pub(crate) const VK_LBUTTON: u8 = 0x01;
+pub(crate) const VK_RBUTTON: u8 = 0x02;
+/// The mouse wheel a notch up and down: not Windows keys (0x0E and 0x0F are
+/// unassigned there); the host gives a notch as a short press of these
+/// (`super::mnk::wheel_key`).
+pub(crate) const VK_WHEEL_UP: u8 = 0x0E;
+pub(crate) const VK_WHEEL_DOWN: u8 = 0x0F;
 const VK_BACK: u8 = 0x08;
 const VK_TAB: u8 = 0x09;
 const VK_RETURN: u8 = 0x0D;
@@ -205,8 +209,12 @@ pub(crate) const ACTIONS: &[Action] = &[
     fixed("menu_right", &[Menu], Out::MoveRight, D),
     // The middle button on the map: R3, its 2D / 3D switch.
     fixed("map_view", &[Menu], b(RIGHT_STICK), Key::Vk(VK_MBUTTON)),
-    fixed("map_zoom_in_wheel", &[Menu], Out::Rt, Key::Vk(VK_WHEEL_UP)),
-    fixed("map_zoom_out_wheel", &[Menu], Out::Lt, Key::Vk(VK_WHEEL_DOWN)),
+    // The mouse on a menu: the wheel moves the selection, left click picks, right
+    // click backs out (the map has its own: `crate::mapmouse`).
+    fixed("menu_wheel_up", &[Menu], b(UP), Key::Vk(VK_WHEEL_UP)),
+    fixed("menu_wheel_down", &[Menu], b(DOWN), Key::Vk(VK_WHEEL_DOWN)),
+    fixed("menu_click", &[Menu], b(A), Key::Vk(VK_LBUTTON)),
+    fixed("menu_right_click", &[Menu], b(B), Key::Vk(VK_RBUTTON)),
 ];
 
 /// The keys in use: [`ACTIONS`]' own, or what `pc_bindings.ini` gives.
@@ -270,6 +278,8 @@ pub(crate) fn key_name(key: Key) -> String {
     match key {
         Key::Place(scan) => us_char(scan).map_or_else(|| format!("key {scan:#x}"), |c| char::from(c).to_string()),
         Key::Vk(vk) => match vk {
+            VK_LBUTTON => "Left mouse".into(),
+            VK_RBUTTON => "Right mouse".into(),
             VK_MBUTTON => "Middle mouse".into(),
             0x05 => "Mouse 4".into(),
             0x06 => "Mouse 5".into(),
@@ -476,7 +486,7 @@ fn prompt_byte(key: Key) -> Option<u8> {
     match key {
         Key::Place(scan) => us_char(scan),
         // The mouse has no key cap to show.
-        Key::Vk(VK_MBUTTON | 0x05 | 0x06 | VK_WHEEL_UP | VK_WHEEL_DOWN) => None,
+        Key::Vk(VK_LBUTTON | VK_RBUTTON | VK_MBUTTON | 0x05 | 0x06 | VK_WHEEL_UP | VK_WHEEL_DOWN) => None,
         Key::Vk(vk) => Some(vk),
     }
 }
@@ -586,6 +596,20 @@ mod tests {
         assert_eq!(button(place(0x2F, b'V')), 0, "V does nothing");
         assert_eq!(button(vk(VK_UP)), UP, "Up the phone");
         assert_eq!(button(vk(VK_ESCAPE)), MENU, "Esc pauses");
+    }
+
+    #[test]
+    fn the_mouse_on_a_menu_scrolls_picks_and_backs_out_and_middle_is_focus_in_play() {
+        let button = |k: KeyState, c| once(&[k], c).buttons;
+        assert_eq!(button(vk(VK_WHEEL_UP), Menu), UP);
+        assert_eq!(button(vk(VK_WHEEL_DOWN), Menu), DOWN);
+        assert_eq!(button(vk(VK_LBUTTON), Menu), A);
+        assert_eq!(button(vk(VK_RBUTTON), Menu), B);
+        assert_eq!(button(vk(VK_LBUTTON), OnFoot), 0, "left click is the mouse's own in play");
+        assert_eq!(button(vk(VK_MBUTTON), OnFoot), LEFT_STICK | RIGHT_STICK, "focus");
+        assert_eq!(button(vk(VK_MBUTTON), Driving), LEFT_STICK | RIGHT_STICK, "focus");
+        assert_eq!(button(vk(VK_MBUTTON), Menu), RIGHT_STICK, "the map's 2D / 3D");
+        assert_eq!(once(&[vk(VK_PRIOR)], Menu).right_trigger, 1.0, "map zoom in");
     }
 
     #[test]

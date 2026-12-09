@@ -218,7 +218,6 @@ fn mouse_and_keyboard(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) 
         wm::WM_XBUTTONDOWN | wm::WM_XBUTTONUP => {
             mnk::on_xbutton((wparam >> 16) as u16, message == wm::WM_XBUTTONDOWN);
         }
-        wm::WM_MOUSEWHEEL if !crate::mapmouse::is_map_active() => mnk::on_wheel((wparam >> 16) as u16 as i16),
         wm::WM_KILLFOCUS | wm::WM_NCDESTROY => mnk::on_focus_lost(),
         wm::WM_MOVE | wm::WM_SIZE => mnk::refresh_cursor_clip(hwnd),
         wm::WM_KEYDOWN if (lparam & (1 << 30)) == 0 => match wparam as u32 {
