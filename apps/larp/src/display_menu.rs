@@ -453,10 +453,10 @@ fn build_catalog() -> (HashMap<u32, CString>, Vec<BuiltGroup>, Vec<ItemSpec>) {
     let binding_desc = alloc_text(
         "PC layout only. Press Enter, then the key you want; Esc keeps the old one. A key another action has in the same place is swapped.",
     );
-    let reset_desc = alloc_text("Hold R for a second and a half on this page to put every PC layout key back to its GTA V style default.");
-    // The reset row first (it names the hold; pressing it is tried too).
+    let reset_desc = alloc_text("Press to put every PC layout key back to its GTA V style default (or hold R for a second and a half on a menu).");
+    // The reset row first.
     let mut rows: Vec<(usize, Binding, &'static str, u32)> =
-        vec![(first_binding_group, Binding::Reset, "Reset all keys: hold R", reset_desc)];
+        vec![(first_binding_group, Binding::Reset, "Reset all keys to default", reset_desc)];
     for row in larp_hle::modules::gameinput::mnk::binding_rows() {
         let Some(g) = BINDING_GROUPS.iter().position(|(name, _)| *name == row.group) else { continue };
         rows.push((first_binding_group + g, Binding::Action(row.index), row.label, binding_desc));
@@ -753,17 +753,6 @@ unsafe extern "C" fn custom_sync_binding(this: *mut c_void, ctx: *mut c_void) {
         let item_id = ((addr + 0x58) as *const u32).read_unaligned();
         let Some(spec) = st.items.iter().find(|it| it.item_id == item_id) else { return };
         let Some(binding) = spec.binding else { return };
-        if spec.last_label_state.load(Ordering::Relaxed) == u64::MAX {
-            let b = |o: usize| ((addr + o) as *const u8).read();
-            note(&format!(
-                "binding row sync: item {item_id:#x} {binding:?} vt {:#x} template {:#010x} +0x38 {} +0x68.. {:?} inner vt {:#x}",
-                ((addr) as *const usize).read(),
-                ((addr + 0x34) as *const u32).read_unaligned(),
-                b(0x38),
-                [b(0x68), b(0x69), b(0x6A), b(0x6B), b(0x6C), b(0x6D)],
-                ((addr + 0x60) as *const usize).read(),
-            ));
-        }
         ((addr + 0x68) as *mut u8).write(0);
         let text = binding_label(spec.binding_label, binding) as u64;
         let prev = spec.last_label_state.swap(text, Ordering::AcqRel);
@@ -784,16 +773,20 @@ unsafe extern "C" fn on_custom_binding(inner: *mut c_void) {
     let Some(st) = STATE.get() else { return };
     // SAFETY: `inner` is `item + 0x60`; `item + 0x58` holds our `item_id`.
     let item_id = unsafe { (((inner as usize).wrapping_sub(0x60) + 0x58) as *const u32).read_unaligned() };
-    let found = st.items.iter().find(|it| it.item_id == item_id).and_then(|it| it.binding);
-    note(&format!("binding row pressed: item {item_id:#x} -> {found:?}"));
-    let Some(binding) = found else {
+    let Some(binding) = st.items.iter().find(|it| it.item_id == item_id).and_then(|it| it.binding) else {
         return;
     };
-    match binding {
-        Binding::Action(index) => larp_hle::modules::gameinput::mnk::start_rebind(index),
-        Binding::Reset => larp_hle::modules::gameinput::mnk::reset_bindings(),
-    }
     NEEDS_SYNC.store(true, Ordering::Release);
+    if binding == Binding::Reset {
+        // The labels change now: they are re-read at the next text lookup,
+        // outside this press (a sync from here is not drawn, and would leave
+        // the rows believing they show the new keys).
+        larp_hle::modules::gameinput::mnk::reset_bindings();
+        return;
+    }
+    if let Binding::Action(index) = binding {
+        larp_hle::modules::gameinput::mnk::start_rebind(index);
+    }
     // SAFETY: called on the UI thread, as the native toggle's change is.
     unsafe {
         let post_sync: PostSettingsSyncFn = std::mem::transmute(st.base + st.meta.post_settings_sync);

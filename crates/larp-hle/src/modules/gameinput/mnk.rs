@@ -563,7 +563,6 @@ pub fn binding_key_name(index: usize) -> String {
 /// The next key pressed (once every key is up) becomes binding `index`'s; Esc keeps
 /// the one it had. The keys drive nothing meanwhile.
 pub fn start_rebind(index: usize) {
-    crate::hostlog::note("display_menu.txt", format!("rebind: waiting for a key for action {index}"));
     REBIND_ARMED.store(false, Ordering::Relaxed);
     REBINDING.store(index + 1, Ordering::Relaxed);
 }
@@ -575,7 +574,6 @@ pub fn rebinding() -> bool {
 
 /// Every PC layout key back to its default.
 pub fn reset_bindings() {
-    crate::hostlog::note("display_menu.txt", "rebind: every key back to its default".to_owned());
     pclayout::reset();
 }
 
@@ -593,13 +591,6 @@ fn take_rebind_key(keys: &[KeyState]) -> bool {
     if !REBIND_ARMED.load(Ordering::Relaxed) {
         if keys.is_empty() {
             REBIND_ARMED.store(true, Ordering::Relaxed);
-            crate::hostlog::note("display_menu.txt", "rebind: armed (every key up)".to_owned());
-        } else {
-            static LAST: AtomicUsize = AtomicUsize::new(0);
-            let vk = keys.iter().map(|k| k.virtual_key as usize).fold(0, |a, v| a * 256 + v);
-            if LAST.swap(vk, Ordering::Relaxed) != vk {
-                crate::hostlog::note("display_menu.txt", format!("rebind: not armed yet, held {:?}", keys.iter().map(|k| (k.virtual_key, k.scan_code)).collect::<Vec<_>>()));
-            }
         }
         return true;
     }
@@ -607,7 +598,6 @@ fn take_rebind_key(keys: &[KeyState]) -> bool {
     let Some(key) = keys.iter().find(|k| !matches!(k.virtual_key, pclayout::VK_LBUTTON | pclayout::VK_RBUTTON)) else {
         return true;
     };
-    crate::hostlog::note("display_menu.txt", format!("rebind: took vk {:#x} scan {:#x} for action {}", key.virtual_key, key.scan_code, waiting - 1));
     if key.virtual_key != 0x1B {
         pclayout::rebind(waiting - 1, pclayout::key_of(key));
     }
