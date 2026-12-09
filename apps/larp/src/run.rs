@@ -198,6 +198,10 @@ pub fn run(
             res,
         );
     }
+    // Test-run lines (`display_menu.txt`), written by a host thread.
+    if let Some(dir) = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.parent()?.join("logs"))) {
+        larp_hle::hostlog::start(dir);
+    }
     larp_loader::report_crashes();
     larp_loader::log_crashes_to(temp.with_file_name("crashes.log"));
     larp_hle::modules::kernel::report_host_aborts();

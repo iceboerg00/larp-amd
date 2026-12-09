@@ -563,6 +563,7 @@ pub fn binding_key_name(index: usize) -> String {
 /// The next key pressed (once every key is up) becomes binding `index`'s; Esc keeps
 /// the one it had. The keys drive nothing meanwhile.
 pub fn start_rebind(index: usize) {
+    crate::hostlog::note("display_menu.txt", format!("rebind: waiting for a key for action {index}"));
     REBIND_ARMED.store(false, Ordering::Relaxed);
     REBINDING.store(index + 1, Ordering::Relaxed);
 }
@@ -574,6 +575,7 @@ pub fn rebinding() -> bool {
 
 /// Every PC layout key back to its default.
 pub fn reset_bindings() {
+    crate::hostlog::note("display_menu.txt", "rebind: every key back to its default".to_owned());
     pclayout::reset();
 }
 
@@ -591,6 +593,13 @@ fn take_rebind_key(keys: &[KeyState]) -> bool {
     if !REBIND_ARMED.load(Ordering::Relaxed) {
         if keys.is_empty() {
             REBIND_ARMED.store(true, Ordering::Relaxed);
+            crate::hostlog::note("display_menu.txt", "rebind: armed (every key up)".to_owned());
+        } else {
+            static LAST: AtomicUsize = AtomicUsize::new(0);
+            let vk = keys.iter().map(|k| k.virtual_key as usize).fold(0, |a, v| a * 256 + v);
+            if LAST.swap(vk, Ordering::Relaxed) != vk {
+                crate::hostlog::note("display_menu.txt", format!("rebind: not armed yet, held {:?}", keys.iter().map(|k| (k.virtual_key, k.scan_code)).collect::<Vec<_>>()));
+            }
         }
         return true;
     }
@@ -598,6 +607,7 @@ fn take_rebind_key(keys: &[KeyState]) -> bool {
     let Some(key) = keys.iter().find(|k| !matches!(k.virtual_key, pclayout::VK_LBUTTON | pclayout::VK_RBUTTON)) else {
         return true;
     };
+    crate::hostlog::note("display_menu.txt", format!("rebind: took vk {:#x} scan {:#x} for action {}", key.virtual_key, key.scan_code, waiting - 1));
     if key.virtual_key != 0x1B {
         pclayout::rebind(waiting - 1, pclayout::key_of(key));
     }
@@ -606,6 +616,33 @@ fn take_rebind_key(keys: &[KeyState]) -> bool {
     *lock(&PC_LATCH) = Default::default();
     REBIND_HELD.store(true, Ordering::Relaxed);
     true
+}
+
+/// R held this long on a menu with the PC layout: every key back to its default.
+const RESET_HOLD: std::time::Duration = std::time::Duration::from_millis(1500);
+static RESET_HELD_SINCE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+/// The keys changed outside a binding row (the hold); the Settings rows re-read them.
+static BINDINGS_CHANGED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the keys changed since the last call (for the Settings rows' labels).
+pub fn take_bindings_changed() -> bool {
+    BINDINGS_CHANGED.swap(false, Ordering::AcqRel)
+}
+
+fn hold_to_reset(keys: &[KeyState]) {
+    let mut since = lock(&RESET_HELD_SINCE);
+    let r_held = pc_layout() && in_menu() && keys.iter().any(|k| k.scan_code == 0x13);
+    match (*since, r_held) {
+        (_, false) => *since = None,
+        (None, true) => *since = Some(std::time::Instant::now()),
+        (Some(t), true) if t.elapsed() >= RESET_HOLD => {
+            // Once per hold: the far past keeps it from firing again until R is let go.
+            *since = Some(std::time::Instant::now() + std::time::Duration::from_secs(3600));
+            reset_bindings();
+            BINDINGS_CHANGED.store(true, Ordering::Release);
+        }
+        _ => {}
+    }
 }
 
 /// A key was just taken for a binding: nothing drives the pad until every key is up.
@@ -1160,6 +1197,7 @@ pub(super) fn pad(keys: &[KeyState]) -> PadState {
     if take_rebind_key(keys) {
         return PadState::default();
     }
+    hold_to_reset(keys);
     if REBIND_HELD.load(Ordering::Relaxed) {
         if !keys.is_empty() {
             return PadState::default();

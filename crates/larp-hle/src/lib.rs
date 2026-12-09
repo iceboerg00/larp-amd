@@ -32,6 +32,7 @@ pub mod firstperson;
 mod host;
 pub mod modules;
 pub mod mapmouse;
+pub mod hostlog;
 pub mod memcheck;
 pub mod menupointer;
 pub mod vtslot;

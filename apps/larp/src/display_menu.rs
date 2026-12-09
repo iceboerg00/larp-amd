@@ -453,14 +453,15 @@ fn build_catalog() -> (HashMap<u32, CString>, Vec<BuiltGroup>, Vec<ItemSpec>) {
     let binding_desc = alloc_text(
         "PC layout only. Press Enter, then the key you want; Esc keeps the old one. A key another action has in the same place is swapped.",
     );
-    let reset_desc = alloc_text("Every PC layout key back to its GTA V style default.");
+    let reset_desc = alloc_text("Hold R for a second and a half on this page to put every PC layout key back to its GTA V style default.");
+    // The reset row first (it names the hold; pressing it is tried too).
     let mut rows: Vec<(usize, Binding, &'static str, u32)> =
-        vec![(first_binding_group, Binding::Reset, "Reset all keys to default", reset_desc)];
+        vec![(first_binding_group, Binding::Reset, "Reset all keys: hold R", reset_desc)];
     for row in larp_hle::modules::gameinput::mnk::binding_rows() {
         let Some(g) = BINDING_GROUPS.iter().position(|(name, _)| *name == row.group) else { continue };
         rows.push((first_binding_group + g, Binding::Action(row.index), row.label, binding_desc));
     }
-    // Rows in their groups' order.
+    // Rows in their groups' order (a stable sort: the reset row stays first).
     rows.sort_by_key(|row| row.0);
     let first_id = items.len();
     for (n, (group, binding, label, desc_hash)) in rows.into_iter().enumerate() {
@@ -630,6 +631,9 @@ unsafe extern "C" fn hook_text_lookup(ctx: *mut c_void, hash: u32, flag: u8) -> 
     if !(SYNTH_HASH_BASE..SYNTH_HASH_END).contains(&hash) && !ctx.is_null() {
         LAST_TEXT_CTX.store(ctx as usize, Ordering::Relaxed);
         LAST_TEXT_FLAG.store(flag, Ordering::Relaxed);
+    }
+    if larp_hle::modules::gameinput::mnk::take_bindings_changed() {
+        NEEDS_SYNC.store(true, Ordering::Release);
     }
     if NEEDS_SYNC.load(Ordering::Relaxed)
         && !larp_hle::modules::gameinput::mnk::rebinding()
@@ -945,13 +949,7 @@ unsafe fn pool_alloc_from_header(
 /// Appends to `logs\display_menu.txt` beside the package's `bin` (the log has
 /// dropped this module's lines before).
 fn note(text: &str) {
-    use std::io::Write;
-    let Some(dir) = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.parent()?.join("logs"))) else {
-        return;
-    };
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("display_menu.txt")) {
-        let _ = writeln!(f, "{text}");
-    }
+    larp_hle::hostlog::note("display_menu.txt", text.to_owned());
 }
 
 /// The UI template the title's int sliders use: the `+0x34` most of the native
