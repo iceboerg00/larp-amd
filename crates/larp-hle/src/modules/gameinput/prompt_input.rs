@@ -25,6 +25,8 @@ pub(super) fn keys(keys: &[KeyState]) {
         let mut keys: Vec<u8> = super::mnk::prompt_keys().unwrap_or_default()
             .into_iter().flat_map(|(_, keys)| keys).collect();
         keys.extend(super::FALLBACK_BUTTONS.iter().map(|(key, _)| *key));
+        // The PC layout's keys too: the menu can switch to it after this is made.
+        keys.extend(super::pclayout::prompt_keys().into_iter().flat_map(|(_, keys)| keys));
         keys.extend_from_slice(b"WASDIJKLZC");
         // Mouse clicks and wheel events are tracked separately in Raw Input.
         keys

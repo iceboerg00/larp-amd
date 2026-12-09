@@ -856,11 +856,13 @@ unsafe extern "C" fn hook_load_category(list: *mut c_void, tab_id: *const u32) {
             let desc = [group.hash, 0u32];
             let grp = find_or_create(list, &desc);
             if grp.is_null() {
+                tracing::warn!("display_menu: the title gave no group for {} in tab {tid:#010x}", GROUPS[gi].title);
                 continue;
             }
             // Guard against duplicate injection if `LoadCategory` is ever re-entered
             // on a group that already holds items.
             if ((grp as usize + 4) as *const u32).read_unaligned() != 0 {
+                tracing::debug!("display_menu: group {gi} already filled in tab {tid:#010x}");
                 continue;
             }
             for spec in st.items.iter().filter(|it| it.group == gi) {
@@ -872,6 +874,7 @@ unsafe extern "C" fn hook_load_category(list: *mut c_void, tab_id: *const u32) {
             }
         }
         if added > 0 {
+            tracing::info!("display_menu: {added} larp rows added to tab {tid:#010x}");
             let count_fn: CountVisibleRowsFn =
                 std::mem::transmute(st.base + st.meta.count_visible_rows);
             let set_rows_fn: SetRowCountFn = std::mem::transmute(st.base + st.meta.set_row_count);
