@@ -1243,6 +1243,9 @@ pub struct DisplayMenu {
     pub vt_int_inner: usize,
     /// Tab ID hash for `Settings -> Display`.
     pub display_tab_id: u32,
+    /// Tab ID for `Settings -> Controller` (the order the tabs log in, read against the
+    /// screen: Control Scheme 0x1B243ADF, Controller, Gameplay 0xBD09C566, Display, ...).
+    pub controller_tab_id: u32,
     /// UI template hash (`+0x34`) for native boolean toggles.
     pub toggle_type_hash: u32,
 }
@@ -1809,6 +1812,7 @@ const HOOKS: &[Hooks] = &[Hooks {
         vt_int_main: 0x061C_ACA0,
         vt_int_inner: 0x061C_ACF0,
         display_tab_id: 0x8CB1_18F1,
+        controller_tab_id: 0x8555_6C49,
         toggle_type_hash: 0x21FD_55A2,
     }),
     copy_back: Some(CopyBack {

@@ -6,8 +6,10 @@
 //! leaves the title's UI untouched.
 //!
 //! Two groups: larp's Display options in `Settings -> Display`, and mouse and
-//! keyboard's in the tab `LARP_MNK_MENU_TAB` names (a tab ID, as the log's
-//! `display_menu: tab` lines give them; unset: the Display tab too).
+//! keyboard's in `Settings -> Controller` (or the tab `LARP_MNK_MENU_TAB` names,
+//! a tab ID as the log's `display_menu: tab` lines give them). Sensitivities are
+//! the title's own sliders: their UI template is read from a native slider in the
+//! title's item pool (none found: they are steppers).
 //!
 //! Every option surfaced here is read from and persisted through the existing
 //! `larp_hle::settings` (`settings.ini`) path so changes stay synchronized
@@ -55,6 +57,31 @@ enum WidgetKind {
     /// Displays the active value name in the row label (e.g. `Frame-rate cap: 60`)
     /// and the full numbered legend in the right-pane description.
     Stepper,
+    /// Native slider over the choices `1..=choices.len()` (the choice's number is
+    /// the slider's); `default` is where it stands while the option is at default.
+    Slider { default: i32 },
+}
+
+/// The UI template hash (`+0x34`) of the title's int sliders, read from a native
+/// slider item once one is in the pool; `0` until then (sliders are steppers).
+static SLIDER_TYPE: AtomicU32 = AtomicU32::new(0);
+
+fn slider_type() -> u32 {
+    SLIDER_TYPE.load(Ordering::Relaxed)
+}
+
+/// Whether `kind` is drawn as a native slider (and so its row label is plain).
+fn drawn_as_slider(kind: WidgetKind) -> bool {
+    matches!(kind, WidgetKind::Slider { .. }) && slider_type() != 0
+}
+
+/// The choice a slider stands at: the option's (`1..=max`), else its default.
+fn slider_value(choice: Option<usize>, default: i32, max: i32) -> i32 {
+    match choice {
+        Some(c) if c >= 1 => (c as i32).min(max),
+        _ => default,
+    }
+    .clamp(1, max.max(1))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -94,9 +121,9 @@ const MNK_ENTRIES: &[DisplayEntry] = &[
     DisplayEntry { key: "darner_mouse", kind: SWITCH_TOGGLE },
     DisplayEntry { key: "mnk_layout", kind: WidgetKind::Stepper },
     DisplayEntry { key: "mouse_camera", kind: WidgetKind::Stepper },
-    DisplayEntry { key: "mouse_sensitivity", kind: WidgetKind::Stepper },
+    DisplayEntry { key: "mouse_sensitivity", kind: WidgetKind::Slider { default: 10 } },
     DisplayEntry { key: "mouse_invert_y", kind: SWITCH_TOGGLE },
-    DisplayEntry { key: "wheel_sensitivity", kind: WidgetKind::Stepper },
+    DisplayEntry { key: "wheel_sensitivity", kind: WidgetKind::Slider { default: 10 } },
 ];
 
 const GROUPS: &[Group] = &[
@@ -124,7 +151,7 @@ fn mnk_tab_from_env(text: Option<&str>) -> Option<u32> {
 fn group_tab(tab: Tab, meta: &DisplayMenu, mnk_tab: Option<u32>) -> u32 {
     match tab {
         Tab::Display => meta.display_tab_id,
-        Tab::MouseAndKeyboard => mnk_tab.unwrap_or(meta.display_tab_id),
+        Tab::MouseAndKeyboard => mnk_tab.unwrap_or(meta.controller_tab_id),
     }
 }
 
@@ -241,7 +268,7 @@ fn localized_about(def: &Setting) -> String {
 fn format_description(def: &Setting, kind: WidgetKind) -> String {
     let about = localized_about(def);
     match kind {
-        WidgetKind::Toggle { .. } => about,
+        WidgetKind::Toggle { .. } | WidgetKind::Slider { .. } => about,
         WidgetKind::Stepper => {
             let default_word = larp_core::i18n::text("menu.value.default");
             let mut choices = Vec::with_capacity(def.choices.len() + 1);
@@ -294,7 +321,8 @@ fn build_catalog() -> (HashMap<u32, CString>, Vec<BuiltGroup>, Vec<ItemSpec>) {
         let desc_hash = alloc_text(&desc);
         let value_labels = match entry.kind {
             WidgetKind::Toggle { .. } => Vec::new(),
-            WidgetKind::Stepper => {
+            // A slider's labels are only used while no native slider template is known.
+            WidgetKind::Stepper | WidgetKind::Slider { .. } => {
                 let mut v = Vec::with_capacity(def.choices.len() + 1);
                 if let Ok(c) = CString::new(format!("{label}: {default_label}")) {
                     v.push(c);
@@ -423,6 +451,9 @@ fn lookup_synthetic_text(
         .iter()
         .find(|it| it.label_hash == hash || it.alt_label_hash == hash)
     {
+        if drawn_as_slider(spec.kind) {
+            return texts.get(&spec.label_hash).map(|c| c.as_ptr());
+        }
         if !spec.value_labels.is_empty() {
             let idx = choice_for_key(spec.key)
                 .unwrap_or(0)
@@ -505,9 +536,13 @@ unsafe extern "C" fn custom_sync_stepper(this: *mut c_void, ctx: *mut c_void) {
         };
         let min_v = ((addr + 0x6C) as *const i32).read_unaligned();
         let max_v = ((addr + 0x70) as *const i32).read_unaligned().max(min_v);
-        let cur = larp_hle::settings::get_setting_choice(spec.key)
-            .map(|v| (v as i32).clamp(min_v, max_v))
-            .unwrap_or_else(|| ((addr + 0x68) as *const i32).read_unaligned().clamp(min_v, max_v));
+        let choice = larp_hle::settings::get_setting_choice(spec.key);
+        let cur = match spec.kind {
+            WidgetKind::Slider { default } if drawn_as_slider(spec.kind) => slider_value(choice, default, max_v),
+            _ => choice
+                .map(|v| (v as i32).clamp(min_v, max_v))
+                .unwrap_or_else(|| ((addr + 0x68) as *const i32).read_unaligned().clamp(min_v, max_v)),
+        };
         let idx = (cur - min_v).max(0);
         let max_idx = (max_v - min_v).max(0);
 
@@ -518,7 +553,7 @@ unsafe extern "C" fn custom_sync_stepper(this: *mut c_void, ctx: *mut c_void) {
 
         let state_key = cur as u64;
         let prev = spec.last_label_state.swap(state_key, Ordering::AcqRel);
-        if prev != u64::MAX && prev != state_key {
+        if !drawn_as_slider(spec.kind) && prev != u64::MAX && prev != state_key {
             let cur_hash = ((addr + 0x1C) as *const u32).read_unaligned();
             let next_hash = if cur_hash == spec.label_hash {
                 spec.alt_label_hash
@@ -674,6 +709,58 @@ unsafe fn pool_alloc_from_header(
     }
 }
 
+/// The UI template the title's int sliders use: the `+0x34` most of the native
+/// items with the int item's vtable carry (steppers carry 0). Logs what it finds.
+///
+/// # Safety
+/// `base` the mapped title, `meta` its checked offsets; on the UI thread.
+unsafe fn find_slider_type(base: usize, meta: &DisplayMenu) -> Option<u32> {
+    // SAFETY: the pool's header is validated before any slot is read; only used
+    // slots (their flag set in `next_arr`) inside `storage` are read.
+    unsafe {
+        let pool = *((base + meta.item_pool) as *const usize);
+        if pool == 0 {
+            return None;
+        }
+        let storage = *(pool as *const usize);
+        let elem_size = *((pool + 0x08) as *const u32) as usize;
+        let capacity = *((pool + 0x0C) as *const u32);
+        let next_arr = *((pool + 0x28) as *const usize);
+        let flag = *((pool + 0x30) as *const u32);
+        if !validate_pool_header(storage, elem_size, capacity, next_arr) || flag == 0 {
+            return None;
+        }
+        let int_vt = base + meta.vt_int_main;
+        let toggle_vt = base + meta.vt_toggle_main;
+        let mut seen: Vec<(u32, u32)> = Vec::new();
+        let (mut ints, mut toggles, mut toggles_matching) = (0u32, 0u32, 0u32);
+        for i in 0..capacity.min(0x4000) as usize {
+            if (next_arr as *const u32).add(i).read() & flag == 0 {
+                continue;
+            }
+            let item = storage + i * elem_size;
+            let vt = (item as *const usize).read();
+            let template = ((item + 0x34) as *const u32).read_unaligned();
+            if vt == toggle_vt {
+                toggles += 1;
+                toggles_matching += u32::from(template == meta.toggle_type_hash);
+            } else if vt == int_vt {
+                ints += 1;
+                if template != 0 {
+                    match seen.iter_mut().find(|(t, _)| *t == template) {
+                        Some((_, n)) => *n += 1,
+                        None => seen.push((template, 1)),
+                    }
+                }
+            }
+        }
+        tracing::info!(
+            "display_menu: pool has {ints} int items (templates {seen:x?}) and {toggles} toggles ({toggles_matching} with the toggle template)"
+        );
+        seen.into_iter().max_by_key(|&(_, n)| n).map(|(t, _)| t)
+    }
+}
+
 unsafe fn pool_alloc_item(base: usize, meta: &DisplayMenu) -> Option<*mut u8> {
     // SAFETY: reads the title's global `CSettingsItem` pool pointer and
     // delegates to `pool_alloc_from_header` with its allocation tracker hook.
@@ -719,7 +806,23 @@ unsafe fn build_item(base: usize, meta: &DisplayMenu, spec: &ItemSpec) -> Option
                 ((addr + 0x6C) as *mut u8).write(0);
                 ((addr + 0x6D) as *mut u8).write(1);
             }
-            WidgetKind::Stepper => {
+            WidgetKind::Slider { default } if drawn_as_slider(spec.kind) => {
+                let max_v = spec.max_choice.max(1);
+                let cur = slider_value(larp_hle::settings::get_setting_choice(spec.key), default, max_v);
+                spec.last_label_state.store(cur as u64, Ordering::Release);
+                ((addr + 0x00) as *mut usize)
+                    .write(std::ptr::addr_of!(CUSTOM_INT_MAIN_VT) as usize);
+                ((addr + 0x34) as *mut u32).write(slider_type());
+                ((addr + 0x60) as *mut usize)
+                    .write(std::ptr::addr_of!(CUSTOM_INT_INNER_VT) as usize);
+                ((addr + 0x68) as *mut i32).write(cur);
+                ((addr + 0x6C) as *mut i32).write(1);
+                ((addr + 0x70) as *mut i32).write(max_v);
+                ((addr + 0x74) as *mut i32).write(1);
+                ((addr + 0x78) as *mut i32).write(cur - 1);
+                ((addr + 0x7C) as *mut i32).write(max_v - 1);
+            }
+            WidgetKind::Stepper | WidgetKind::Slider { .. } => {
                 let max_v = larp_hle::settings::setting_choice_count(spec.key)
                     .map(|c| (c.saturating_sub(1)) as i32)
                     .unwrap_or(spec.max_choice)
@@ -846,6 +949,12 @@ unsafe extern "C" fn hook_load_category(list: *mut c_void, tab_id: *const u32) {
     // populating `list` for this tab.
     unsafe {
         init_custom_vtables(st.base, &st.meta);
+        if slider_type() == 0 {
+            if let Some(t) = find_slider_type(st.base, &st.meta) {
+                SLIDER_TYPE.store(t, Ordering::Relaxed);
+                tracing::info!("display_menu: the title's sliders use template {t:#010x}");
+            }
+        }
         let find_or_create: FindOrCreateGroupFn =
             std::mem::transmute(st.base + st.meta.find_or_create_group);
         let mut added = 0u32;
@@ -940,10 +1049,19 @@ mod tests {
         assert_eq!(mnk_tab_from_env(Some(" 4660 ")), Some(4660));
         assert_eq!(mnk_tab_from_env(Some("0")), None);
         assert_eq!(mnk_tab_from_env(Some("controls")), None);
-        // Unset: both groups in the Display tab; set: mouse and keyboard moves, Display stays.
-        assert_eq!(group_tab(Tab::MouseAndKeyboard, &meta, None), meta.display_tab_id);
+        // Unset: mouse and keyboard in the Controller tab; set: it moves, Display stays.
+        assert_eq!(group_tab(Tab::MouseAndKeyboard, &meta, None), meta.controller_tab_id);
         assert_eq!(group_tab(Tab::MouseAndKeyboard, &meta, Some(0x1234_ABCD)), 0x1234_ABCD);
         assert_eq!(group_tab(Tab::Display, &meta, Some(0x1234_ABCD)), meta.display_tab_id);
+    }
+
+    #[test]
+    fn a_slider_stands_at_its_choice_or_its_default() {
+        assert_eq!(slider_value(None, 10, 20), 10);
+        assert_eq!(slider_value(Some(0), 10, 20), 10);
+        assert_eq!(slider_value(Some(1), 10, 20), 1);
+        assert_eq!(slider_value(Some(20), 10, 20), 20);
+        assert_eq!(slider_value(Some(99), 10, 20), 20);
     }
 
     #[test]
@@ -957,8 +1075,9 @@ mod tests {
             ["darner_mouse", "mnk_layout", "mouse_camera", "mouse_sensitivity", "mouse_invert_y", "wheel_sensitivity"]
         );
         let sens = items.iter().find(|it| it.key == "mouse_sensitivity").unwrap();
-        // Default plus the fifteen factors.
-        assert_eq!(sens.value_labels.len(), 16);
+        // Default plus the twenty levels.
+        assert_eq!(sens.value_labels.len(), 21);
+        assert!(matches!(sens.kind, WidgetKind::Slider { default: 10 }));
         assert!(items.iter().filter(|it| it.group != mnk).all(|it| !keys.contains(&it.key)));
     }
 

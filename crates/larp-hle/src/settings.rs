@@ -975,10 +975,10 @@ mod tests {
         assert_eq!(v("mnk_layout", "Darner"), Some(Some(0.0)));
         assert_eq!(v("mouse_invert_y", "1"), Some(Some(1.0)));
         assert_eq!(v("mouse_camera", "stick"), Some(Some(0.0)));
-        assert_eq!(v("mouse_sensitivity", "2x"), Some(Some(2.0)));
-        assert_eq!(v("mouse_sensitivity", "1.5"), Some(Some(1.5)));
+        assert_eq!(v("mouse_sensitivity", "10"), Some(Some(1.0)));
+        assert_eq!(v("mouse_sensitivity", "20"), Some(Some(4.046)));
         assert_eq!(v("mouse_sensitivity", "default"), Some(None));
-        assert_eq!(v("mouse_sensitivity", "7x"), None);
+        assert_eq!(v("mouse_sensitivity", "21"), None);
     }
 
     #[test]

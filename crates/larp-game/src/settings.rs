@@ -109,7 +109,7 @@ impl Target {
             Target::DarnerMouse => Some("off"),
             Target::Mnk(MnkKnob::Layout) => Some("Darner"),
             Target::Mnk(MnkKnob::Camera) => Some("direct"),
-            Target::Mnk(MnkKnob::Sensitivity | MnkKnob::WheelSensitivity) => Some("1x"),
+            Target::Mnk(MnkKnob::Sensitivity | MnkKnob::WheelSensitivity) => Some("10"),
             Target::Mnk(MnkKnob::InvertY) => Some("off"),
         }
     }
@@ -215,23 +215,29 @@ const fn c(text: &'static str, value: f64) -> Choice {
 }
 
 const SWITCH: &[Choice] = &[c("off", 0.0), c("on", 1.0)];
-/// A factor of a default sensitivity.
+/// Twenty levels of a default sensitivity: level 10 is the default, each level
+/// 15% more than the one below (as [ and ] step it).
 const SENSITIVITY: &[Choice] = &[
-    c("0.25x", 0.25),
-    c("0.4x", 0.4),
-    c("0.5x", 0.5),
-    c("0.6x", 0.6),
-    c("0.7x", 0.7),
-    c("0.8x", 0.8),
-    c("0.9x", 0.9),
-    c("1.1x", 1.1),
-    c("1.25x", 1.25),
-    c("1.5x", 1.5),
-    c("1.75x", 1.75),
-    c("2x", 2.0),
-    c("2.5x", 2.5),
-    c("3x", 3.0),
-    c("4x", 4.0),
+    c("1", 0.284),
+    c("2", 0.327),
+    c("3", 0.376),
+    c("4", 0.432),
+    c("5", 0.497),
+    c("6", 0.572),
+    c("7", 0.658),
+    c("8", 0.756),
+    c("9", 0.87),
+    c("10", 1.0),
+    c("11", 1.15),
+    c("12", 1.322),
+    c("13", 1.521),
+    c("14", 1.749),
+    c("15", 2.011),
+    c("16", 2.313),
+    c("17", 2.66),
+    c("18", 3.059),
+    c("19", 3.518),
+    c("20", 4.046),
 ];
 /// The title's quality levels (its enum table 0x146D70D18 also has
 /// Custom 4 and Special 5, which are not offered).
@@ -493,7 +499,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "mouse_sensitivity",
         page: Page::Picture,
         label: "Mouse sensitivity",
-        about: "How far the camera turns per mouse count, against the default (LARP_MOUSE_SENS). [ and ] still step it while playing.",
+        about: "How far the camera turns per mouse count: 10 is the default (LARP_MOUSE_SENS), each step 15% more or less. [ and ] also step it while playing.",
         target: Target::Mnk(MnkKnob::Sensitivity),
         choices: SENSITIVITY,
         when: When::Now,
@@ -513,7 +519,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "wheel_sensitivity",
         page: Page::Picture,
         label: "Weapon wheel sensitivity",
-        about: "How far the mouse moves the weapon wheel's pick, against the default (LARP_WHEEL_SENS).",
+        about: "How far the mouse moves the weapon wheel's pick: 10 is the default (LARP_WHEEL_SENS), each step 15% more or less.",
         target: Target::Mnk(MnkKnob::WheelSensitivity),
         choices: SENSITIVITY,
         when: When::Now,
