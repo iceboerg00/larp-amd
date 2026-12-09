@@ -13,6 +13,47 @@ pub(super) static WHEELS: AtomicU64 = AtomicU64::new(0);
 pub(super) static WHEEL_LIST_STEPS: AtomicU64 = AtomicU64::new(0);
 pub(super) static WHEEL_LIST_ENDS: AtomicU64 = AtomicU64::new(0);
 
+/// larp-amd: the wheel scrolls a list's page and leaves the focus where it is
+/// (the hover then takes the row that came under the mouse), as on PC. The
+/// title's "bring into view" (`0x2a28b90(container, item, animate)`: the
+/// item's own update `0x2a28fc0`, then the container's `vt+0x2b8`; what the
+/// D-pad's step calls with `r8b = 1` at `0x2330521`) is given the row just
+/// past the visible edge. `LARP_MENU_WHEEL=focus` keeps the D-pad step.
+pub(super) const BRING_INTO_VIEW: usize = 0x02a2_8b90;
+pub(super) const BRING_INTO_VIEW_CODE: [u8; 13] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xcf, 0x48, 0x89, 0xd6];
+pub(super) static BRING_OK: AtomicBool = AtomicBool::new(false);
+/// Rows one notch scrolls.
+pub(super) const ROWS_PER_NOTCH: usize = 2;
+pub(super) static WHEEL_PAGE_SCROLLS: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn wheel_scrolls_pages() -> bool {
+    static FOCUS: LazyLock<bool> = LazyLock::new(|| std::env::var_os("LARP_MENU_WHEEL").is_some_and(|v| v == "focus"));
+    !*FOCUS && BRING_OK.load(Ordering::Relaxed)
+}
+
+/// The row to bring into view for `notches` (+ up, - down): among `rows` (one
+/// list's items, any order, `rect` = `[x, y, w, h]`), the one `ROWS_PER_NOTCH`
+/// per notch past the first (up) or last (down) row wholly inside `view`.
+/// `None` when no built row lies past that edge.
+pub(super) fn page_target(rows: &[(u64, [f32; 4])], view: [f32; 4], notches: i32) -> Option<u64> {
+    if notches == 0 || rows.is_empty() {
+        return None;
+    }
+    let mut sorted: Vec<&(u64, [f32; 4])> = rows.iter().filter(|(_, r)| r[3] > 0.0 && r[1].is_finite()).collect();
+    sorted.sort_by(|a, b| a.1[1].total_cmp(&b.1[1]));
+    let eps = 0.5;
+    let inside = |r: &[f32; 4]| r[1] >= view[1] - eps && r[1] + r[3] <= view[1] + view[3] + eps;
+    let first = sorted.iter().position(|(_, r)| inside(r))?;
+    let last = sorted.iter().rposition(|(_, r)| inside(r))?;
+    let n = notches.unsigned_abs() as usize * ROWS_PER_NOTCH;
+    let at = if notches > 0 {
+        (first > 0).then(|| first.saturating_sub(n))?
+    } else {
+        (last + 1 < sorted.len()).then(|| (last + n).min(sorted.len() - 1))?
+    };
+    Some(sorted[at].0)
+}
+
 pub(super) static WHEEL_REST: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
 /// The title's step message (class `0x63179f0`), laid out as the
@@ -133,3 +174,25 @@ pub(super) unsafe fn secondary_scroll_at(base: usize, top: u64, p: [f32; 2]) -> 
 }
 /// Wheel notches not yet applied (+ up, - down).
 pub(super) static WHEEL_STEPS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+
+    fn rows(n: usize) -> Vec<(u64, [f32; 4])> {
+        (0..n).map(|i| (i as u64 + 1, [0.0, i as f32 * 10.0, 100.0, 10.0])).collect()
+    }
+
+    #[test]
+    fn a_notch_brings_the_rows_past_the_visible_edge() {
+        // Rows at index 3..=7 (y 30..80; ids 4..=8) are in view.
+        let view = [0.0, 30.0, 100.0, 50.0];
+        let all = rows(12);
+        assert_eq!(page_target(&all, view, -1), Some(8 + ROWS_PER_NOTCH as u64), "down: past the last visible");
+        assert_eq!(page_target(&all, view, 1), Some(4 - ROWS_PER_NOTCH as u64), "up: before the first visible");
+        assert_eq!(page_target(&all, view, -20), Some(12), "clamped to the last built row");
+        // At the top nothing goes up; at the built end nothing goes down.
+        assert_eq!(page_target(&all, [0.0, 0.0, 100.0, 50.0], 1), None);
+        assert_eq!(page_target(&rows(8), view, -1), None);
+    }
+}

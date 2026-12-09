@@ -1249,6 +1249,42 @@ unsafe fn tick(base: usize, st: &mut State, root: u64, thread: u32) {
             }
             return;
         }
+        if wheel != 0 && wheel_scrolls_pages() {
+            // larp-amd: scroll the page under the mouse, the focus stays (`wheel.rs`).
+            let leaf = r.items.iter().find(|i| i.widget == focus).map_or(r.nav, |i| i.leaf);
+            // SAFETY: the owner thread; a nav of this look.
+            let container = nav_widget(leaf);
+            let (column, row) = (rd::<i32>(leaf + NAV_GRID), rd::<i32>(leaf + NAV_GRID + 4));
+            let vertical = !(row == -1 && column != -1);
+            if let Some(container) = container.filter(|_| vertical) {
+                // SAFETY: as above; a live widget.
+                let view = widget_rect(base, container);
+                let rows: Vec<(u64, [f32; 4])> =
+                    r.items.iter().filter(|i| i.leaf == leaf).map(|i| (i.widget, i.rect)).collect();
+                if let Some(target) = page_target(&rows, view, wheel) {
+                    type BringFn = unsafe extern "C" fn(u64, u64, u8);
+                    // SAFETY: the owner thread; the bytes matched at install; both widgets of this look.
+                    std::mem::transmute::<usize, BringFn>(base + BRING_INTO_VIEW)(container, target, 1);
+                    WHEEL_PAGE_SCROLLS.fetch_add(1, Ordering::Relaxed);
+                    // The rows moved under a still mouse: the hover takes the one there now.
+                    HOVER_SUSPENDED.store(false, Ordering::Relaxed);
+                    mouse_moved(pos);
+                    static LINES: AtomicU32 = AtomicU32::new(0);
+                    if LINES.fetch_add(1, Ordering::Relaxed) < 20 {
+                        tracing::info!(
+                            wheel,
+                            rows = rows.len(),
+                            container = format_args!("{container:#x}"),
+                            target = format_args!("{target:#x}"),
+                            "menu pointer: wheel: the page scrolls (0x2a28b90 bring into view), the focus stays"
+                        );
+                    }
+                    return;
+                }
+                // No built row past the edge (a list that builds its rows as they
+                // come): the D-pad's step below, which builds and shows the next one.
+            }
+        }
         if wheel != 0 {
             let leaf = r.items.iter().find(|i| i.widget == focus).map_or(r.nav, |i| i.leaf);
             // SAFETY: the owner thread; a nav of this look (checked again in the reads).
@@ -2205,6 +2241,7 @@ pub unsafe fn install(base: usize) {
             && bytes_match(base, ANALOG_SECONDARY_TYPE_READ, &ANALOG_SECONDARY_TYPE_READ_CODE)
             && bytes_match(base, ANALOG_SECONDARY_TYPE_ID, &ANALOG_SECONDARY_TYPE_VALUE.to_le_bytes());
         SECONDARY_SCROLL_OK.store(secondary_ok, Ordering::Relaxed);
+        BRING_OK.store(bytes_match(base, BRING_INTO_VIEW, &BRING_INTO_VIEW_CODE), Ordering::Relaxed);
         tracing::info!(
             ok = secondary_ok,
             stick_per_notch = WHEEL_PANEL_STICK,
