@@ -52,8 +52,10 @@ pub(super) fn wheel_note(text: &str) {
 }
 
 pub(super) fn wheel_scrolls_pages() -> bool {
-    static FOCUS: LazyLock<bool> = LazyLock::new(|| std::env::var_os("LARP_MENU_WHEEL").is_some_and(|v| v == "focus"));
-    !*FOCUS && BRING_OK.load(Ordering::Relaxed)
+    // The D-pad step (the selection moves and the list follows it) is the default;
+    // `LARP_MENU_WHEEL=page` scrolls the page and leaves the selection.
+    static PAGE: LazyLock<bool> = LazyLock::new(|| std::env::var_os("LARP_MENU_WHEEL").is_some_and(|v| v == "page"));
+    *PAGE && BRING_OK.load(Ordering::Relaxed)
 }
 
 /// The row to bring into view for `notches` (+ up, - down): among `rows` (one

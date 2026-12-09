@@ -1953,6 +1953,18 @@ fn client_norm(hwnd: HWND, x: i32, y: i32) -> Option<[f32; 2]> {
     }
 }
 
+/// larp-amd: the last wheel notch on a menu (either path: the pointer's step or
+/// the PC layout's wheel keys). The hover leaves the selection alone until the
+/// mouse moves again at least [`WHEEL_HOVER_HOLD_US`] after it.
+static LAST_WHEEL_US: AtomicU64 = AtomicU64::new(0);
+const WHEEL_HOVER_HOLD_US: u64 = 300_000;
+
+/// A wheel notch arrived (the window's thread).
+pub(crate) fn wheel_seen() {
+    LAST_WHEEL_US.store(now_us(), Ordering::Relaxed);
+    suspend_hover("wheel");
+}
+
 /// The window's mouse messages (its thread). The title still gets them.
 pub(crate) fn on_message(hwnd: HWND, message: u32, wparam: usize, lparam: isize) {
     if BASE.load(Ordering::Relaxed) == 0 || *MODE == Mode::Off {
@@ -1974,7 +1986,9 @@ pub(crate) fn on_message(hwnd: HWND, message: u32, wparam: usize, lparam: isize)
                     let real = packed == u64::MAX
                         || (x - ax).abs() >= MOVE_THRESHOLD_PX
                         || (y - ay).abs() >= MOVE_THRESHOLD_PX;
-                    if real {
+                    // larp-amd: not while the wheel scrolls, nor for 0.3 s after it stops.
+                    let wheel_quiet = now_us().saturating_sub(LAST_WHEEL_US.load(Ordering::Relaxed)) >= WHEEL_HOVER_HOLD_US;
+                    if real && wheel_quiet {
                         ANCHOR.store(((x as u32 as u64) << 32) | u64::from(y as u32), Ordering::Relaxed);
                         if HOVER_SUSPENDED.swap(false, Ordering::Relaxed) {
                             static LINES: AtomicU32 = AtomicU32::new(0);

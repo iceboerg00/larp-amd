@@ -194,6 +194,7 @@ fn mouse_and_keyboard(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) 
     // The menu pointer steps the focused list itself: no wheel keys then.
     if message == wm::WM_MOUSEWHEEL {
         crate::menupointer::note_state("wheel");
+        crate::menupointer::wheel_seen();
     }
     if message == wm::WM_LBUTTONDOWN {
         crate::menupointer::note_state("left click");
