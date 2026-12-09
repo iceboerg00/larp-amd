@@ -650,7 +650,31 @@ unsafe extern "C" fn hook_text_lookup(ctx: *mut c_void, hash: u32, flag: u8) -> 
             );
         }
     }
-    call_orig()
+    let text = call_orig();
+    note_input_text(hash, text);
+    text
+}
+
+/// For a test run: each of the title's texts that names an input (its markup
+/// between `~`, `<` or `{`), once per hash, into `display_menu.txt`.
+fn note_input_text(hash: u32, text: *const c_char) {
+    static SEEN: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+    if text.is_null() {
+        return;
+    }
+    // SAFETY: the title's own text, NUL-terminated, alive for the lookup.
+    let bytes = unsafe { std::ffi::CStr::from_ptr(text) }.to_bytes();
+    let has_markup = bytes.windows(2).any(|w| matches!(w, [b'~', c] | [b'<', c] | [b'{', c] if c.is_ascii_alphanumeric()));
+    if !has_markup {
+        return;
+    }
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.len() >= 400 || seen.contains(&hash) {
+        return;
+    }
+    seen.push(hash);
+    drop(seen);
+    note(&format!("text {hash:#010x}: {}", String::from_utf8_lossy(&bytes[..bytes.len().min(300)])));
 }
 
 unsafe extern "C" fn custom_noop_init(_this: *mut c_void) {}
