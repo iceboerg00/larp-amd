@@ -749,6 +749,17 @@ unsafe extern "C" fn custom_sync_binding(this: *mut c_void, ctx: *mut c_void) {
         let item_id = ((addr + 0x58) as *const u32).read_unaligned();
         let Some(spec) = st.items.iter().find(|it| it.item_id == item_id) else { return };
         let Some(binding) = spec.binding else { return };
+        if spec.last_label_state.load(Ordering::Relaxed) == u64::MAX {
+            let b = |o: usize| ((addr + o) as *const u8).read();
+            note(&format!(
+                "binding row sync: item {item_id:#x} {binding:?} vt {:#x} template {:#010x} +0x38 {} +0x68.. {:?} inner vt {:#x}",
+                ((addr) as *const usize).read(),
+                ((addr + 0x34) as *const u32).read_unaligned(),
+                b(0x38),
+                [b(0x68), b(0x69), b(0x6A), b(0x6B), b(0x6C), b(0x6D)],
+                ((addr + 0x60) as *const usize).read(),
+            ));
+        }
         ((addr + 0x68) as *mut u8).write(0);
         let text = binding_label(spec.binding_label, binding) as u64;
         let prev = spec.last_label_state.swap(text, Ordering::AcqRel);
@@ -769,7 +780,9 @@ unsafe extern "C" fn on_custom_binding(inner: *mut c_void) {
     let Some(st) = STATE.get() else { return };
     // SAFETY: `inner` is `item + 0x60`; `item + 0x58` holds our `item_id`.
     let item_id = unsafe { (((inner as usize).wrapping_sub(0x60) + 0x58) as *const u32).read_unaligned() };
-    let Some(binding) = st.items.iter().find(|it| it.item_id == item_id).and_then(|it| it.binding) else {
+    let found = st.items.iter().find(|it| it.item_id == item_id).and_then(|it| it.binding);
+    note(&format!("binding row pressed: item {item_id:#x} -> {found:?}"));
+    let Some(binding) = found else {
         return;
     };
     match binding {
