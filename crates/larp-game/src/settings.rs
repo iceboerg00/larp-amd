@@ -114,7 +114,7 @@ impl Target {
             Target::Mnk(MnkKnob::Camera) => Some("direct"),
             Target::Mnk(MnkKnob::Sensitivity | MnkKnob::WheelSensitivity) => Some("10"),
             Target::Mnk(MnkKnob::InvertY) => Some("off"),
-            Target::Mnk(MnkKnob::FocusKey) => Some("on"),
+            Target::Mnk(MnkKnob::FocusKey) => Some("off"),
         }
     }
 
@@ -523,7 +523,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "mnk_focus_single",
         page: Page::Picture,
         label: "Focus on one key",
-        about: "The focus key (middle mouse) presses the View button, as the game's Settings > Gameplay > Focus set to its single-button choice wants. Off: it presses L3 + R3 together (the game's default Focus).",
+        about: "Off (default): the focus key (middle mouse) presses L3 + R3 together, as the game's default Focus wants. On: it presses the View button, for Settings > Gameplay > Focus set to its single-button choice (shown as M).",
         target: Target::Mnk(MnkKnob::FocusKey),
         choices: SWITCH,
         when: When::Now,

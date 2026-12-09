@@ -1103,12 +1103,6 @@ unsafe fn tick(base: usize, st: &mut State, root: u64, thread: u32) {
                     // configured message (`+0xa0`) and activates with flags 8.
                     // SAFETY: as above.
                     let (sel, sel_kind) = selectable_of(base, item.widget);
-                    wheel_note(&format!(
-                        "click: item {:#x} index {} selectable {sel:#x} ({sel_kind}) message {:#x}",
-                        item.widget,
-                        item.index,
-                        if sel != 0 { rd::<u32>(sel + 0x98) } else { 0 }
-                    ));
                     // SAFETY: checked reads.
                     let sel_message = if sel != 0 { rd::<u32>(sel + 0x98) } else { 0 };
                     // SAFETY: as above; the selectable's handler, if known.
@@ -1298,17 +1292,10 @@ unsafe fn tick(base: usize, st: &mut State, root: u64, thread: u32) {
                     .collect();
                 if let Some(target) = page_target(&rows, view, wheel) {
                     // Written before the call: if the title stops in it, the file says where.
-                    wheel_note(&format!(
-                        "bring: wheel {wheel} container {container:#x} vt {:#x} target {target:#x} vt {:#x} rows {} view {view:?}",
-                        rd::<u64>(container).wrapping_sub(base as u64),
-                        rd::<u64>(target).wrapping_sub(base as u64),
-                        rows.len()
-                    ));
                     type BringFn = unsafe extern "C" fn(u64, u64, u8);
                     // SAFETY: the owner thread; the bytes matched at install; both widgets of this look.
                     std::mem::transmute::<usize, BringFn>(base + BRING_INTO_VIEW)(container, target, 1);
                     WHEEL_PAGE_SCROLLS.fetch_add(1, Ordering::Relaxed);
-                    wheel_note("  done");
                     // The rows moved under a still mouse: the hover takes the one there now.
                     HOVER_SUSPENDED.store(false, Ordering::Relaxed);
                     mouse_moved(pos);
@@ -1326,15 +1313,8 @@ unsafe fn tick(base: usize, st: &mut State, root: u64, thread: u32) {
                 }
                 // No row past the edge: the list's end (or it is all in view).
                 // The selection is never moved by the wheel here.
-                wheel_note(&format!(
-                    "no page target: wheel {wheel} rows {} own {own:?} canvas {:?} view {view:?} rects {:?}",
-                    rows.len(),
-                    r.canvas,
-                    rows.iter().map(|(_, r)| [r[1], r[3]]).collect::<Vec<_>>()
-                ));
                 return;
             }
-            wheel_note(&format!("not a vertical list (grid {column},{row}, container {container:?}): the D-pad step"));
         }
         if wheel != 0 {
             let leaf = r.items.iter().find(|i| i.widget == focus).map_or(r.nav, |i| i.leaf);
@@ -1900,44 +1880,6 @@ pub(crate) fn wants_clicks() -> bool {
     menu_on()
 }
 
-/// What `install` did (for the host's own log lines).
-pub(super) static INSTALL_RESULT: Mutex<&'static str> = Mutex::new("install not called");
-
-/// One line on the pointer's state, for the host's logs (`display_menu.txt`).
-pub fn status() -> String {
-    format!(
-        "menu pointer: {} | installed {} mode_on {} in_menu {} mnk_on {} captured {} map {} f10 {} frame_updates {} has_menu {} accepted {} wheel_pages {} wheel_steps {}",
-        *INSTALL_RESULT.lock().unwrap_or_else(|e| e.into_inner()),
-        BASE.load(Ordering::Relaxed) != 0,
-        *MODE == Mode::On,
-        crate::modules::gameinput::mnk::in_menu(),
-        crate::modules::gameinput::mnk::enabled(),
-        crate::modules::gameinput::mnk::mouse_captured(),
-        crate::mapmouse::is_map_active(),
-        crate::settings::is_open(),
-        FRAME_UPDATES.load(Ordering::Relaxed),
-        menu_on(),
-        ACCEPTED.load(Ordering::Relaxed),
-        WHEEL_PAGE_SCROLLS.load(Ordering::Relaxed),
-        WHEEL_LIST_STEPS.load(Ordering::Relaxed),
-    )
-}
-
-/// One line on why the pointer does or does not have the menu (for `logs/menu_pointer.txt`).
-pub(crate) fn note_state(what: &str) {
-    wheel_note(&format!(
-        "{what}: installed {} mode_on {} in_menu {} captured {} map {} f10 {} frames {} looks_on {}",
-        BASE.load(Ordering::Relaxed) != 0,
-        *MODE == Mode::On,
-        crate::modules::gameinput::mnk::in_menu(),
-        crate::modules::gameinput::mnk::mouse_captured(),
-        crate::mapmouse::is_map_active(),
-        crate::settings::is_open(),
-        FRAME_UPDATES.load(Ordering::Relaxed),
-        menu_on()
-    ));
-}
-
 fn client_norm(hwnd: HWND, x: i32, y: i32) -> Option<[f32; 2]> {
     // SAFETY: every address here is the title objects this look found (the caller's promise) or
     // read out of it through the checked `rd`, on the UI's owner thread (the title's own call or
@@ -2279,8 +2221,6 @@ pub unsafe fn install(base: usize) {
     // own allocations are written.
     unsafe {
         if *MODE == Mode::Off {
-            wheel_note("install: off (LARP_MENU_POINTER=0)");
-            *INSTALL_RESULT.lock().unwrap_or_else(|e| e.into_inner()) = "off (LARP_MENU_POINTER=0)";
             return;
         }
         let size = image_size(base);
@@ -2334,15 +2274,11 @@ pub unsafe fn install(base: usize) {
             && bytes_match(base, MENU_OPTION_TYPE_ID, &MENU_OPTION_TYPE_VALUE.to_le_bytes())
             && bytes_match(base, FOCUSED_WIDGET, &FOCUSED_WIDGET_CODE);
         let Some(sections) = sections_of(base) else {
-            wheel_note(concat!("install: ", "menu pointer: the title's .text/.rdata not found: no mouse on the menus' items"));
-            *INSTALL_RESULT.lock().unwrap_or_else(|e| e.into_inner()) = "menu pointer: the title's .text/.rdata not found: no mouse on the menus' items";
             tracing::warn!("menu pointer: the title's .text/.rdata not found: no mouse on the menus' items");
             return;
         };
         // The widget class's own IsA must have the shape our class test relies on.
         if !code_ok || NAV_VTABLE + 0x100 > size || !isa_shaped(&sections, (base + WIDGET_ISA) as u64) {
-            wheel_note(concat!("install: ", "menu pointer: not build 1.0.2.1's code: no mouse on the menus' items"));
-            *INSTALL_RESULT.lock().unwrap_or_else(|e| e.into_inner()) = "menu pointer: not build 1.0.2.1's code: no mouse on the menus' items";
             tracing::warn!("menu pointer: not build 1.0.2.1's code: no mouse on the menus' items");
             return;
         }
@@ -2411,8 +2347,6 @@ pub unsafe fn install(base: usize) {
         // SAFETY: a fresh allocation of ours.
         let page = VirtualAlloc(std::ptr::null(), bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) as usize;
         if page == 0 {
-            wheel_note(concat!("install: ", "menu pointer: no memory for the thunks: no mouse on the menus' items"));
-            *INSTALL_RESULT.lock().unwrap_or_else(|e| e.into_inner()) = "menu pointer: no memory for the thunks: no mouse on the menus' items";
             tracing::warn!("menu pointer: no memory for the thunks: no mouse on the menus' items");
             return;
         }
@@ -2423,8 +2357,6 @@ pub unsafe fn install(base: usize) {
         let mut old = 0;
         // SAFETY: our allocation.
         if VirtualProtect(page as _, bytes, PAGE_EXECUTE_READ, &mut old) == 0 {
-            wheel_note(concat!("install: ", "menu pointer: the thunks could not be made executable: no mouse on the menus' items"));
-            *INSTALL_RESULT.lock().unwrap_or_else(|e| e.into_inner()) = "menu pointer: the thunks could not be made executable: no mouse on the menus' items";
             tracing::warn!("menu pointer: the thunks could not be made executable: no mouse on the menus' items");
             return;
         }
@@ -2432,15 +2364,11 @@ pub unsafe fn install(base: usize) {
         // them before any vtable points at them.
         // SAFETY: a flush of our own finished page.
         if windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache(windows_sys::Win32::System::Threading::GetCurrentProcess(), page as _, bytes) == 0 {
-            wheel_note(concat!("install: ", "menu pointer: the thunks' instruction cache could not be flushed: no hook"));
-            *INSTALL_RESULT.lock().unwrap_or_else(|e| e.into_inner()) = "menu pointer: the thunks' instruction cache could not be flushed: no hook";
             tracing::warn!("menu pointer: the thunks' instruction cache could not be flushed: no hook");
             return;
         }
         let _ = SECTIONS.set(sections);
         BASE.store(base, Ordering::Release);
-        wheel_note("install: code matched, thunks ready");
-        *INSTALL_RESULT.lock().unwrap_or_else(|e| e.into_inner()) = "install: code matched, thunks ready";
         let mut written = 0;
         for (i, &(slot, _)) in NAV_SLOTS.iter().enumerate() {
             let at = base + NAV_VTABLE + slot * 8;

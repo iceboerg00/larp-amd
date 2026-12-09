@@ -457,7 +457,7 @@ impl Latch {
 }
 
 /// The focus key presses View (the title's single-button Focus) or L3 + R3.
-static FOCUS_SINGLE: AtomicBool = AtomicBool::new(true);
+static FOCUS_SINGLE: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn set_focus_single(on: bool) {
     FOCUS_SINGLE.store(on, Ordering::Relaxed);
@@ -619,11 +619,11 @@ mod tests {
         assert_eq!(button(vk(VK_LBUTTON), Menu), A);
         assert_eq!(button(vk(VK_RBUTTON), Menu), B);
         assert_eq!(button(vk(VK_LBUTTON), OnFoot), 0, "left click is the mouse's own in play");
-        assert_eq!(button(vk(VK_MBUTTON), OnFoot), VIEW, "focus on one key (the default)");
-        set_focus_single(false);
-        assert_eq!(button(vk(VK_MBUTTON), OnFoot), LEFT_STICK | RIGHT_STICK, "focus as L3 + R3");
-        assert_eq!(button(vk(VK_MBUTTON), Driving), LEFT_STICK | RIGHT_STICK, "focus");
+        assert_eq!(button(vk(VK_MBUTTON), OnFoot), LEFT_STICK | RIGHT_STICK, "focus as L3 + R3 (the default)");
         set_focus_single(true);
+        assert_eq!(button(vk(VK_MBUTTON), OnFoot), VIEW, "focus on one key");
+        set_focus_single(false);
+        assert_eq!(button(vk(VK_MBUTTON), Driving), LEFT_STICK | RIGHT_STICK, "focus");
         assert_eq!(button(vk(VK_MBUTTON), Menu), RIGHT_STICK, "the map's 2D / 3D");
         assert_eq!(once(&[vk(VK_PRIOR)], Menu).right_trigger, 1.0, "map zoom in");
     }

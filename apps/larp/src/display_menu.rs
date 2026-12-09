@@ -166,7 +166,7 @@ const MNK_ENTRIES: &[DisplayEntry] = &[
     DisplayEntry { key: "mouse_camera", kind: WidgetKind::Stepper },
     DisplayEntry { key: "mouse_sensitivity", kind: WidgetKind::Slider { default: 10 } },
     DisplayEntry { key: "mouse_invert_y", kind: SWITCH_TOGGLE },
-    DisplayEntry { key: "mnk_focus_single", kind: WidgetKind::Toggle { off_idx: 1, on_idx: 2, default_on: true } },
+    DisplayEntry { key: "mnk_focus_single", kind: SWITCH_TOGGLE },
     DisplayEntry { key: "wheel_sensitivity", kind: WidgetKind::Slider { default: 10 } },
 ];
 
@@ -651,31 +651,7 @@ unsafe extern "C" fn hook_text_lookup(ctx: *mut c_void, hash: u32, flag: u8) -> 
             );
         }
     }
-    let text = call_orig();
-    note_input_text(hash, text);
-    text
-}
-
-/// For a test run: each of the title's texts that names an input (its markup
-/// between `~`, `<` or `{`), once per hash, into `display_menu.txt`.
-fn note_input_text(hash: u32, text: *const c_char) {
-    static SEEN: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
-    if text.is_null() {
-        return;
-    }
-    // SAFETY: the title's own text, NUL-terminated, alive for the lookup.
-    let bytes = unsafe { std::ffi::CStr::from_ptr(text) }.to_bytes();
-    let has_markup = bytes.windows(2).any(|w| matches!(w, [b'~', c] | [b'<', c] | [b'{', c] if c.is_ascii_alphanumeric()));
-    if !has_markup {
-        return;
-    }
-    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    if seen.len() >= 400 || seen.contains(&hash) {
-        return;
-    }
-    seen.push(hash);
-    drop(seen);
-    note(&format!("text {hash:#010x}: {}", String::from_utf8_lossy(&bytes[..bytes.len().min(300)])));
+    call_orig()
 }
 
 unsafe extern "C" fn custom_noop_init(_this: *mut c_void) {}
@@ -1295,7 +1271,6 @@ unsafe extern "C" fn hook_load_category(list: *mut c_void, tab_id: *const u32) {
         if added > 0 {
             tracing::info!("display_menu: {added} larp rows added to tab {tid:#010x}");
             note(&format!("tab {tid:#010x}: {added} larp rows added"));
-            note(&larp_hle::menupointer::status());
             let count_fn: CountVisibleRowsFn =
                 std::mem::transmute(st.base + st.meta.count_visible_rows);
             let set_rows_fn: SetRowCountFn = std::mem::transmute(st.base + st.meta.set_row_count);

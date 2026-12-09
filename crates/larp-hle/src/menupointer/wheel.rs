@@ -36,21 +36,6 @@ pub(super) fn clip_rect(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     if x1 > x0 && y1 > y0 { [x0, y0, x1 - x0, y1 - y0] } else { a }
 }
 
-/// What the wheel and clicks did, for a test run: `logs/menu_pointer.txt` (first 200 lines).
-pub(super) fn wheel_note(text: &str) {
-    use std::io::Write;
-    static LINES: AtomicU32 = AtomicU32::new(0);
-    if LINES.fetch_add(1, Ordering::Relaxed) >= 200 {
-        return;
-    }
-    let Some(dir) = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.parent()?.join("logs"))) else {
-        return;
-    };
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("menu_pointer.txt")) {
-        let _ = writeln!(f, "{text}");
-    }
-}
-
 pub(super) fn wheel_scrolls_pages() -> bool {
     // The D-pad step (the selection moves and the list follows it) is the default;
     // `LARP_MENU_WHEEL=page` scrolls the page and leaves the selection.
