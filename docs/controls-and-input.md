@@ -41,6 +41,16 @@ Stock `larp` only supported keyboard-as-gamepad buttons with no mouse input. Our
 1. Copy [`docs/controls.example.ini`](controls.example.ini) into your main **`Larp\`** folder and rename it to **`controls.ini`** (next to `options.ini`).
 2. Edit any key or sensitivity value and restart the game.
 
+### Controls Profiles (`profile = classic` in `controls.ini`)
+Upstream stock `larp` offers a **Classic PC** layout in which every game action maps to the key-cap the in-game prompt shows. Set `profile = classic` in `controls.ini` to switch this fork's defaults onto that layout (leave it unset, or set `modern`, to keep the table above):
+- **Sprint** — `Left Shift` sends **L3** (stick click), the game's own sprint action
+- **Jump / Handbrake** — `Space` sends **A**
+- **Crouch / Back** — `Left Ctrl` sends **B** (`Backspace` also sends B)
+- **Melee** — the `B` key sends **X**
+- **Focus / Special** — `CapsLock` sends **LS + RS** together (one key, both stick clicks)
+- **Map** — `M` opens the map via **View** (stock prompt), and the **middle mouse click** serves take cover (`RB`) instead of R3
+Explicit rows (`sprint = ...`, `jump = ...`, ...) still override whichever profile you pick, so you can mix the classic baseline with individual rebinds. An unknown profile value logs a warning and keeps the modern layout.
+
 ### Showing PC Key-Cap Button Prompts In-Game
 To replace in-game Xbox controller icons with PC Keyboard key caps, set in `Larp\bin\launch.ps1`:
 ```powershell
