@@ -1900,6 +1900,21 @@ pub(crate) fn wants_clicks() -> bool {
     menu_on()
 }
 
+/// One line on why the pointer does or does not have the menu (for `logs/menu_pointer.txt`).
+pub(crate) fn note_state(what: &str) {
+    wheel_note(&format!(
+        "{what}: installed {} mode_on {} in_menu {} captured {} map {} f10 {} frames {} looks_on {}",
+        BASE.load(Ordering::Relaxed) != 0,
+        *MODE == Mode::On,
+        crate::modules::gameinput::mnk::in_menu(),
+        crate::modules::gameinput::mnk::mouse_captured(),
+        crate::mapmouse::is_map_active(),
+        crate::settings::is_open(),
+        FRAME_UPDATES.load(Ordering::Relaxed),
+        menu_on()
+    ));
+}
+
 fn client_norm(hwnd: HWND, x: i32, y: i32) -> Option<[f32; 2]> {
     // SAFETY: every address here is the title objects this look found (the caller's promise) or
     // read out of it through the checked `rd`, on the UI's owner thread (the title's own call or
@@ -2217,6 +2232,7 @@ pub unsafe fn install(base: usize) {
     // own allocations are written.
     unsafe {
         if *MODE == Mode::Off {
+            wheel_note("install: off (LARP_MENU_POINTER=0)");
             return;
         }
         let size = image_size(base);
@@ -2270,11 +2286,13 @@ pub unsafe fn install(base: usize) {
             && bytes_match(base, MENU_OPTION_TYPE_ID, &MENU_OPTION_TYPE_VALUE.to_le_bytes())
             && bytes_match(base, FOCUSED_WIDGET, &FOCUSED_WIDGET_CODE);
         let Some(sections) = sections_of(base) else {
+            wheel_note(concat!("install: ", "menu pointer: the title's .text/.rdata not found: no mouse on the menus' items"));
             tracing::warn!("menu pointer: the title's .text/.rdata not found: no mouse on the menus' items");
             return;
         };
         // The widget class's own IsA must have the shape our class test relies on.
         if !code_ok || NAV_VTABLE + 0x100 > size || !isa_shaped(&sections, (base + WIDGET_ISA) as u64) {
+            wheel_note(concat!("install: ", "menu pointer: not build 1.0.2.1's code: no mouse on the menus' items"));
             tracing::warn!("menu pointer: not build 1.0.2.1's code: no mouse on the menus' items");
             return;
         }
@@ -2343,6 +2361,7 @@ pub unsafe fn install(base: usize) {
         // SAFETY: a fresh allocation of ours.
         let page = VirtualAlloc(std::ptr::null(), bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) as usize;
         if page == 0 {
+            wheel_note(concat!("install: ", "menu pointer: no memory for the thunks: no mouse on the menus' items"));
             tracing::warn!("menu pointer: no memory for the thunks: no mouse on the menus' items");
             return;
         }
@@ -2353,6 +2372,7 @@ pub unsafe fn install(base: usize) {
         let mut old = 0;
         // SAFETY: our allocation.
         if VirtualProtect(page as _, bytes, PAGE_EXECUTE_READ, &mut old) == 0 {
+            wheel_note(concat!("install: ", "menu pointer: the thunks could not be made executable: no mouse on the menus' items"));
             tracing::warn!("menu pointer: the thunks could not be made executable: no mouse on the menus' items");
             return;
         }
@@ -2360,11 +2380,13 @@ pub unsafe fn install(base: usize) {
         // them before any vtable points at them.
         // SAFETY: a flush of our own finished page.
         if windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache(windows_sys::Win32::System::Threading::GetCurrentProcess(), page as _, bytes) == 0 {
+            wheel_note(concat!("install: ", "menu pointer: the thunks' instruction cache could not be flushed: no hook"));
             tracing::warn!("menu pointer: the thunks' instruction cache could not be flushed: no hook");
             return;
         }
         let _ = SECTIONS.set(sections);
         BASE.store(base, Ordering::Release);
+        wheel_note("install: code matched, thunks ready");
         let mut written = 0;
         for (i, &(slot, _)) in NAV_SLOTS.iter().enumerate() {
             let at = base + NAV_VTABLE + slot * 8;

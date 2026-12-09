@@ -192,6 +192,12 @@ fn mouse_and_keyboard(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) 
         crate::mapmouse::on_focus_lost();
     }
     // The menu pointer steps the focused list itself: no wheel keys then.
+    if message == wm::WM_MOUSEWHEEL {
+        crate::menupointer::note_state("wheel");
+    }
+    if message == wm::WM_LBUTTONDOWN {
+        crate::menupointer::note_state("left click");
+    }
     if message == wm::WM_MOUSEWHEEL && !crate::mapmouse::is_map_active() && !crate::menupointer::wants_clicks() {
         mnk::wheel_moved((wparam >> 16) as u16 as i16);
     }
