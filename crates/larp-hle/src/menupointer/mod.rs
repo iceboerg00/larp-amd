@@ -466,6 +466,12 @@ pub(crate) fn map_ui_at(pos: [f32; 2]) -> bool {
 ///
 /// # Safety
 /// Inside a call of the title on `root`'s tree, the calls' bytes matched at install.
+/// larp-amd: after a click accepted an item, the pointer keeps its hands off the
+/// UI until then: an accept can open or close a screen (Settings from the pause
+/// menu) and free the widgets this look and the cache still hold.
+static QUIET_UNTIL_US: AtomicU64 = AtomicU64::new(0);
+const QUIET_AFTER_ACCEPT_US: u64 = 300_000;
+
 unsafe fn tick(base: usize, st: &mut State, root: u64, thread: u32) {
     // SAFETY: every address here is `root` (a navigation the title called us for, or one found in
     // its tree: the caller's promise), the items, widgets and behaviours read out of it, on the
@@ -473,6 +479,14 @@ unsafe fn tick(base: usize, st: &mut State, root: u64, thread: u32) {
     // at `base`, whose bytes matched at install.
     unsafe {
         let now = now_us();
+        if now < QUIET_UNTIL_US.load(Ordering::Relaxed) {
+            lock(&CACHE).clear();
+            st.dimmed = 0;
+            st.hovered = 0;
+            st.drag = None;
+            WHEEL_STEPS.store(0, Ordering::Relaxed);
+            return;
+        }
         if !menu_shown() {
             lock(&CACHE).clear();
             st.dimmed = 0;
@@ -1089,6 +1103,12 @@ unsafe fn tick(base: usize, st: &mut State, root: u64, thread: u32) {
                     // configured message (`+0xa0`) and activates with flags 8.
                     // SAFETY: as above.
                     let (sel, sel_kind) = selectable_of(base, item.widget);
+                    wheel_note(&format!(
+                        "click: item {:#x} index {} selectable {sel:#x} ({sel_kind}) message {:#x}",
+                        item.widget,
+                        item.index,
+                        if sel != 0 { rd::<u32>(sel + 0x98) } else { 0 }
+                    ));
                     // SAFETY: checked reads.
                     let sel_message = if sel != 0 { rd::<u32>(sel + 0x98) } else { 0 };
                     // SAFETY: as above; the selectable's handler, if known.
@@ -1128,6 +1148,8 @@ unsafe fn tick(base: usize, st: &mut State, root: u64, thread: u32) {
                         None
                     };
                     ACCEPTED.fetch_add(1, Ordering::Relaxed);
+                    QUIET_UNTIL_US.store(now_us() + QUIET_AFTER_ACCEPT_US, Ordering::Relaxed);
+                    lock(&CACHE).clear();
                     if log {
                         tracing::info!(
                             item = format_args!("{:#x}", item.widget),
@@ -1140,6 +1162,10 @@ unsafe fn tick(base: usize, st: &mut State, root: u64, thread: u32) {
                             "menu pointer: click on an item: accepted by its own handler (the pad A's message, slot 21)"
                         );
                     }
+                    // The screen may be gone now: nothing more this look.
+                    st.hovered = 0;
+                    st.dimmed = 0;
+                    return;
                 }
             } else {
                 OUTSIDE.fetch_add(1, Ordering::Relaxed);
