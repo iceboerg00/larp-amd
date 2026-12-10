@@ -497,20 +497,43 @@ const RECORDING_PROCESSORS: u64 = 0x1F00;
 const PRIORITY_HIGHEST: i32 = 2;
 
 /// Recording threads raised so far ([`recording_priority`]), raises the host
-/// refused, and the layer's frame threads raised ([`raise_frame_thread`]).
-static RAISED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+/// refused, the layer's frame threads raised ([`raise_frame_thread`]), and
+/// recording threads left as made for want of room ([`raise_room`]).
+static RAISED: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
 /// Whether threads are raised ([`recording_priority`], [`raise_frame_thread`]):
 /// unless `LARP_RECORD_PRIORITY=off`.
 fn recording_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = !matches!(std::env::var("LARP_RECORD_PRIORITY").as_deref().map(str::trim), Ok("off" | "0"));
+        let on = !matches!(record_priority().as_deref(), Some("off" | "0"));
         if !on {
             tracing::info!("recording and frame threads: LARP_RECORD_PRIORITY=off; their priority is as made");
         }
         on
     })
+}
+
+/// `LARP_RECORD_PRIORITY`, trimmed.
+fn record_priority() -> Option<String> {
+    std::env::var("LARP_RECORD_PRIORITY").ok().map(|v| v.trim().to_ascii_lowercase())
+}
+
+/// The title's task workers (console processors 0 to 7), which it runs at
+/// highest itself.
+const TASK_WORKERS: usize = 8;
+
+/// Logical processors left to threads below highest (Windows' audio service
+/// among them): one core's two.
+const LEFT_FOR_OTHERS: usize = 2;
+
+/// How many recording threads may be raised on a host of `logical`
+/// processors: as many as fit beside the title's task workers with
+/// [`LEFT_FOR_OTHERS`] processors still free, all of them with `all`. The
+/// layer's frame threads don't count: they wait most of the time (the
+/// lander and the relay, the busiest, about a fifth of a core together).
+fn raise_room(logical: usize, all: bool) -> usize {
+    if all { usize::MAX } else { logical.saturating_sub(TASK_WORKERS + LEFT_FOR_OTHERS) }
 }
 
 /// A thread the title places on its recording processors alone is raised to
@@ -521,10 +544,37 @@ fn recording_on() -> bool {
 /// are recorded, took the cores from the recording threads, which wait on
 /// the render thread's chain (kernel traces: a quarter of the recording
 /// threads' time runnable without a processor). `LARP_RECORD_PRIORITY=off`
-/// leaves them as the title has them.
+/// leaves them as the title has them. Only as many as [`raise_room`] gives:
+/// raised busy threads on every processor starved Windows' audio service
+/// into crackling (issue 944: 8 task workers and 8 recording threads,
+/// `LARP_SUBRENDER_WORKERS=8`, on 16 processors).
 fn recording_priority(thread: *mut c_void, mask: u64) {
     if !recording_on() || mask == 0 || mask & !RECORDING_PROCESSORS != 0 {
         return;
+    }
+    // Each thread once, however often it is placed; past the room, left as made.
+    static RAISED_IDS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+    static ROOM: OnceLock<usize> = OnceLock::new();
+    let room = *ROOM.get_or_init(|| {
+        let logical = std::thread::available_parallelism().map_or(1, |n| n.get());
+        raise_room(logical, record_priority().as_deref() == Some("all"))
+    });
+    let id = host!("kernel32.dll", "GetThreadId": extern "system" fn(*mut c_void) -> u32)(thread);
+    {
+        let mut ids = RAISED_IDS.lock().unwrap_or_else(|e| e.into_inner());
+        if ids.contains(&id) {
+            return;
+        }
+        if ids.len() >= room {
+            if RAISED[3].fetch_add(1, Relaxed) == 0 {
+                tracing::info!(
+                    raised = ids.len(),
+                    "recording threads: no more raised, so two processors stay free for threads below highest (Windows' audio among them); LARP_RECORD_PRIORITY=all raises every one"
+                );
+            }
+            return;
+        }
+        ids.push(id);
     }
     let set = host!("kernel32.dll", "SetThreadPriority": extern "system" fn(*mut c_void, i32) -> i32);
     if set(thread, PRIORITY_HIGHEST) == 0 {
@@ -535,8 +585,8 @@ fn recording_priority(thread: *mut c_void, mask: u64) {
     }
     if RAISED[0].fetch_add(1, Relaxed) == 0 {
         tracing::info!(
-            "recording threads: raised to the task workers' priority (highest) as the title places each on its \
-             recording processors (LARP_RECORD_PRIORITY=off leaves them)"
+            room,
+            "recording threads: raised to the task workers' priority (highest) as the title places each on its recording processors, up to `room` of them (LARP_RECORD_PRIORITY=off leaves them)"
         );
     }
 }
@@ -589,5 +639,21 @@ pub(crate) fn module() -> HleModule {
             "api-ms-win-core-processthreads-*",
         ],
         exports: vec![hle_export!(SetThreadGroupAffinity), hle_export!(SetThreadAffinityMask), hle_export!(CreateThread)],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::raise_room;
+
+    #[test]
+    fn raised_recording_threads_leave_a_core_free() {
+        // 16 processors: 8 task workers, 6 recording threads, 2 left.
+        assert_eq!(raise_room(16, false), 6);
+        // The title's own 5 all fit on 16; on 12 only 2 do.
+        assert_eq!(raise_room(12, false), 2);
+        assert_eq!(raise_room(8, false), 0);
+        assert_eq!(raise_room(32, false), 22);
+        assert_eq!(raise_room(8, true), usize::MAX);
     }
 }
