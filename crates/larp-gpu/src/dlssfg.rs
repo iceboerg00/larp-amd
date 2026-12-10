@@ -973,6 +973,8 @@ struct Presenting {
     /// The title's last present, and the time between its presents.
     last: Option<Instant>,
     interval: Duration,
+    /// When the title's own picture of its last generated-to frame is due.
+    last_due: Option<Instant>,
     /// The last frame's camera, if the frame before this one was generated to.
     earlier: Option<View>,
     /// Where AMD's proxy last saw the scene in its back buffer.
@@ -1028,6 +1030,7 @@ impl Presenting {
             waiting: VecDeque::new(),
             last: None,
             interval: Duration::from_micros(33_333),
+            last_due: None,
             earlier: None,
             proxy_rect: None,
             anew: true,
@@ -1950,14 +1953,21 @@ fn queue_shown(
         present_on(&chain);
         return true;
     }
-    // The first generated frame now; the others and the title's own at
-    // even steps of its frame time.
-    p.waiting.push_back((now, Shown::Generated(0)));
+    // The generated frames and the title's own at even steps of its frame
+    // time, the first no sooner than three quarters of a step after the
+    // last picture queued and no later than a step from now. The title's
+    // frame times vary by a step and more where its CPU work is the limit
+    // (30 to 55 ms a frame in a city): started at once, an early frame put
+    // the last frame's picture and its own first one on the screen back to
+    // back, and the gap after them showed as a jump at speed.
     let step = p.interval / (each + 1);
+    let start = p.last_due.map_or(now, |last| (last + step * 3 / 4).clamp(now, now + step));
+    p.waiting.push_back((start, Shown::Generated(0)));
     for k in 1..each {
-        p.waiting.push_back((now + step * k, Shown::Generated(k as usize)));
+        p.waiting.push_back((start + step * k, Shown::Generated(k as usize)));
     }
-    p.waiting.push_back((now + step * each, Shown::Kept));
+    p.waiting.push_back((start + step * each, Shown::Kept));
+    p.last_due = Some(start + step * each);
     drop(presenting);
     WAITING.notify_one();
     true
