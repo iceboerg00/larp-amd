@@ -856,15 +856,13 @@ fn mouse_pad(seat: VehicleSeat) -> PadState {
         pad.buttons |= RIGHT_STICK;
     }
     if seat == VehicleSeat::Driver {
-        if !wheel {
-            if rmb {
-                pad.buttons |= LEFT_SHOULDER;
-            }
-            if lmb {
-                pad.buttons |= RIGHT_SHOULDER;
-            }
-        }
-    } else {
+    if rmb {
+        pad.buttons |= LEFT_SHOULDER;
+    }
+    if lmb && !wheel {
+        pad.buttons |= RIGHT_SHOULDER;
+    }
+} else {
         pad.left_trigger = if rmb { 1.0 } else { 0.0 };
         pad.right_trigger = if lmb { 1.0 } else { 0.0 };
     }
