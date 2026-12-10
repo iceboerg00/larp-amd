@@ -3,6 +3,18 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+Shader recompile: yes. Translations change on AMD only (revision `amd_repeated_tests`).
+
+### Fixed
+- AMD RX 7000 (seen on an RX 7900 XTX, driver 32.0.32029.2010): ray-traced reflections and shadows
+  of people and animals showed bogus shapes (#847, #418, #613). The ray-tracing skinning step for
+  them (compute dd24ff46af3ae6ee, `CSComputeSkinningPedVelocity`) wrote no vertices: AMD's compiler
+  took a test the program makes twice (`count == 0`, around a "not found" join) the wrong way, and
+  every thread returned. On AMD the translation now folds the repeated test away
+  (`Module::thread`, part of `FACTS`); no other program of the title changes.
+
 ## [2026.12.06-amd-4.3-test1] – 2026-12-06 (pre-release)
 
 Test build for AMD Radeon RX 6000 (RDNA 2), on top of 2026.12.05-amd-4.2. Shader recompile: yes.

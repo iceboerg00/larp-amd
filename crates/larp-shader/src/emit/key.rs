@@ -49,6 +49,9 @@ pub const REVISIONS: &[(&str, u32)] = &[
     // AMD: a scalar descriptor joined after a per-lane skip made non-uniform, not widened
     // (`lower::Lower::split_join`).
     ("amd_split_joins", 1),
+    // AMD: a test made again behind a "not found" join folded away
+    // (`bitcode::opt` `Module::thread`).
+    ("amd_repeated_tests", 1),
 ];
 
 /// Whether this host takes the path of the revision named `name`; one not
@@ -64,6 +67,7 @@ fn takes(name: &str) -> bool {
         "mesh_counts_exact" => lower::mesh_counts_exact(),
         "mesh_edge_flags" => super::mesh_edge_flags(),
         "amd_split_joins" => lower::host_is_amd(),
+        "amd_repeated_tests" => lower::host_is_amd(),
         _ => true,
     }
 }
