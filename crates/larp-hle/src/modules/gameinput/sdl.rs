@@ -35,7 +35,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::{
-    A, B, DOWN, KeyState, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PADS, Packets, PadState, RIGHT,
+    A, B, DOWN, GUIDE, KeyState, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PADS, Packets, PadState, RIGHT,
     RIGHT_SHOULDER, RIGHT_STICK, Rumbler, Source, UP, VIEW, X, Y, host, lock,
 };
 
@@ -58,13 +58,16 @@ const TRIGGER_DOWN: i16 = 16384;
 const SDL_INIT_GAMEPAD: u32 = 0x2000;
 
 /// `SDL_GamepadButton` by position (south: Xbox A, PlayStation cross), and
-/// our bit for it. Not given to the title: guide, touchpad, paddles, misc.
-const BUTTONS: [(c_int, u32); 14] = [
+/// our bit for it. guide is read for the host (the `first_person_pad`
+/// option) but taken off the pads before the title sees them; touchpad,
+/// paddles and misc stay out of the table.
+const BUTTONS: [(c_int, u32); 15] = [
     (0, A), // south
     (1, B), // east
     (2, X), // west
     (3, Y), // north
     (4, VIEW),
+    (5, GUIDE), // guide
     (6, MENU), // start
     (7, LEFT_STICK),
     (8, RIGHT_STICK),

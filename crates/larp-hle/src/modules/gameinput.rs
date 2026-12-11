@@ -71,6 +71,12 @@ const RIGHT_SHOULDER: u32 = 0x800;
 const LEFT_STICK: u32 = 0x1000;
 const RIGHT_STICK: u32 = 0x2000;
 
+/// The DualShock/DualSense guide button: a host-only bit. SDL reports it,
+/// options like `first_person_pad` can use it, and
+/// `gameinput::first_person_pad` takes it off the pads before the title
+/// sees them — the title maps no bit here.
+const GUIDE: u32 = 0x4000;
+
 /// Devices: host pad slots, the keyboard's stand-in pad, the keyboard.
 const PADS: usize = 4;
 const FALLBACK: usize = PADS;
@@ -297,13 +303,14 @@ fn record_keys(mut keys: Vec<KeyState>) -> Vec<KeyState> {
 }
 
 /// Names `first_person_pad` takes for one button of a chord, as the pads
-/// carry them. `guide` and `touchpad` are named in Issue #934 but no host
-/// pad reports them (XInput has no such bits, and SDL keeps them off its
-/// pads), so they are refused with a word in the log rather than silently
-/// dropped. Triggers are not chord members either: the pads carry their
-/// levels, not pressed bits.
+/// carry them. `guide` is the DualShock/DualSense button as a host-only
+/// bit: SDL reports it for PlayStation pads, an Xbox pad never does, and
+/// the title never gets the bit. `touchpad` is named in Issue #934 but
+/// stays off our pads, so it is refused with a word in the log rather
+/// than silently dropped. Triggers are not chord members either: the
+/// pads carry their levels, not pressed bits.
 fn first_person_chord(text: &str) -> Option<u32> {
-    const NAMES: [(&str, u32); 14] = [
+    const NAMES: [(&str, u32); 15] = [
         ("lb", LEFT_SHOULDER),
         ("l1", LEFT_SHOULDER),
         ("rb", RIGHT_SHOULDER),
@@ -318,8 +325,9 @@ fn first_person_chord(text: &str) -> Option<u32> {
         ("start", MENU),
         ("a", A),
         ("b", B),
+        ("guide", GUIDE),
     ];
-    const REFUSED: [&str; 6] = ["guide", "touchpad", "l2", "r2", "lt", "rt"];
+    const REFUSED: [&str; 5] = ["touchpad", "l2", "r2", "lt", "rt"];
     let text = text.trim().to_lowercase();
     if text.is_empty() || text == "none" {
         return Some(0);
@@ -328,7 +336,7 @@ fn first_person_chord(text: &str) -> Option<u32> {
     for (at, word) in text.split('+').enumerate() {
         let word = word.trim();
         if REFUSED.iter().any(|&refused| word == refused) {
-            tracing::warn!("settings: first_person_pad takes no {} here: a host pad never reports it ({})", word, if word == "guide" { "no XInput bit, and SDL keeps it off the pads" } else { "the pads carry trigger levels, not pressed bits" });
+            tracing::warn!("settings: first_person_pad takes no {} here: a host pad never reports it (the pads carry trigger levels, not pressed bits; no pad bit for the touchpad)", word);
             return None;
         }
         match NAMES.iter().find(|(name, _)| *name == word) {
@@ -403,26 +411,34 @@ fn load_chord_option() {
 /// `first_person_pad`: held whole on a host pad, the option's chord
 /// switches the first-person option (as F7 does) and the chord's buttons
 /// do not reach the title. A hold toggles once: a second toggle needs a
-/// fresh press. While the settings menu takes the input the pads come in
-/// at rest and the chord does not fire.
+/// fresh press. The chord's buttons stay swallowed until every button of
+/// it is up, as the F10 chord's `swallow` does: releasing one button first
+/// does not let the still-held ones through. Host-only bits (guide) come
+/// off here, so the title never sees them, option on or off.
+/// While the settings menu takes the input the pads come in at rest and
+/// the chord does not fire.
 fn first_person_pad(pads: [Option<PadState>; PADS]) -> [Option<PadState>; PADS] {
     let chord = FIRST_PERSON_CHORD.load(Ordering::Relaxed);
-    if chord == 0 {
-        return pads;
-    }
     let mut pads = pads;
     for (slot, maybe) in pads.iter_mut().enumerate() {
         if let Some(pad) = maybe {
+            // Host-only bits: kept for the chord check, never let out.
+            let host = pad.buttons & GUIDE;
+            pad.buttons &= !GUIDE;
+            if chord == 0 {
+                continue;
+            }
             let held = FIRST_PERSON_HELD[slot].load(Ordering::Relaxed);
-            if pad.buttons & chord == chord {
-                if !held {
+            let overlap = (pad.buttons | host) & chord;
+            if overlap == 0 {
+                FIRST_PERSON_HELD[slot].store(false, Ordering::Relaxed);
+            } else {
+                if overlap == chord && !held {
                     FIRST_PERSON_HELD[slot].store(true, Ordering::Relaxed);
                     crate::firstperson::set(!crate::firstperson::on());
                     tracing::debug!("gameinput: first_person_pad chord: first person now {}", crate::firstperson::on());
                 }
                 pad.buttons &= !chord;
-            } else {
-                FIRST_PERSON_HELD[slot].store(false, Ordering::Relaxed);
             }
         }
     }
@@ -966,7 +982,7 @@ type Out = *mut *const c_void;
 /// The DLL's only export (ordinal 1): the input object, static and shared.
 pub extern "system" fn GameInputCreate(out: *mut This) -> HRESULT {
     tracing::debug!("GameInputCreate: called");
-    let _ = CHORD_OPTION;
+    std::sync::LazyLock::force(&CHORD_OPTION);
     if out.is_null() {
         return E_INVALIDARG;
     }
@@ -1823,14 +1839,14 @@ mod first_person_pad_tests {
         assert_eq!(first_person_chord("lb+rb"), Some(RIGHT_SHOULDER | LEFT_SHOULDER));
         assert_eq!(first_person_chord(" rs + l3 "), Some(RIGHT_STICK | LEFT_STICK));
         assert_eq!(first_person_chord("menu+a"), Some(MENU | A));
+        assert_eq!(first_person_chord("guide"), Some(GUIDE));
         assert_eq!(first_person_chord(""), Some(0));
         assert_eq!(first_person_chord("none"), Some(0));
     }
 
     #[test]
-    fn chord_refuses_guide_and_shoulders_as_triggers() {
+    fn chord_refuses_touchpad_and_triggers() {
         // The host pads never report these, so the option refuses them.
-        assert_eq!(first_person_chord("guide"), None);
         assert_eq!(first_person_chord("touchpad"), None);
         assert_eq!(first_person_chord("l2+rt"), None);
         assert_eq!(first_person_chord("lb+nope"), None);
@@ -1862,6 +1878,45 @@ mod first_person_pad_tests {
         let third = first_person_pad(pressed);
         assert!(!crate::firstperson::on());
         assert_eq!(third[0].unwrap().buttons, A);
+        // Releasing arms the next press, as before.
+        let released_now = first_person_pad([Some(pad(A)), None, None, None]);
+        assert_eq!(released_now[0].unwrap().buttons, A);
+        // Partial release: one button of the chord up, the other still held
+        //: the held one stays swallowed, so a chord piece cannot leak to the
+        // title, and there is no second toggle.
+        FIRST_PERSON_CHORD.store(RIGHT_SHOULDER | LEFT_SHOULDER, Relaxed);
+        let pressed2 = [Some(pad(LEFT_SHOULDER | RIGHT_SHOULDER)), None, None, None];
+        let swallowed2 = first_person_pad(pressed2);
+        assert!(crate::firstperson::on());
+        assert_eq!(swallowed2[0].unwrap().buttons, 0);
+        let part = first_person_pad([Some(pad(RIGHT_SHOULDER)), None, None, None]);
+        assert!(crate::firstperson::on());
+        assert_eq!(part[0].unwrap().buttons & RIGHT_SHOULDER, 0);
+        let whole_again = first_person_pad([Some(pad(LEFT_SHOULDER | RIGHT_SHOULDER)), None, None, None]);
+        assert!(crate::firstperson::on());
+        assert_eq!(whole_again[0].unwrap().buttons, 0);
+        // A full release, then a fresh press, toggles again.
+        let released2 = first_person_pad([Some(pad(0)), None, None, None]);
+        assert!(crate::firstperson::on());
+        assert_eq!(released2[0].unwrap().buttons, 0);
+        let fresh = first_person_pad([Some(pad(LEFT_SHOULDER | RIGHT_SHOULDER)), None, None, None]);
+        assert!(!crate::firstperson::on());
+        assert_eq!(fresh[0].unwrap().buttons, 0);
+        // guide alone: one button only PlayStation pads send; the toggle
+        // fires and the title never gets the bit, option on or off.
+        FIRST_PERSON_CHORD.store(GUIDE, Relaxed);
+        crate::firstperson::set(false);
+        // A rest poll arms the press: HELD must be off again.
+        let rest = first_person_pad([Some(pad(0)), None, None, None]);
+        assert_eq!(rest[0].unwrap().buttons, 0);
+        let pressed3 = first_person_pad([Some(pad(GUIDE)), None, None, None]);
+        assert!(crate::firstperson::on());
+        assert_eq!(pressed3[0].unwrap().buttons, 0);
+        let held3 = first_person_pad([Some(pad(GUIDE)), None, None, None]);
+        assert!(crate::firstperson::on());
+        assert_eq!(held3[0].unwrap().buttons, 0);
         FIRST_PERSON_CHORD.store(0, Relaxed);
+        let off = first_person_pad([Some(pad(GUIDE | A)), None, None, None]);
+        assert_eq!(off[0].unwrap().buttons, A);
     }
 }
