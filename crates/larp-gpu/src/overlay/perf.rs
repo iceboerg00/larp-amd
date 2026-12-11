@@ -14,8 +14,10 @@
 //! title, the upscaler with its mode and its render and output size, frame
 //! generation, and the host pipelines made and being made. Anti-Lag 2 has
 //! no row: the layer does not use it. Toggled with F9 (`larp_hle`'s
-//! gameinput), shown from the start with `LARP_PERF_OVERLAY=1`. The
-//! settings menu, in the middle, shows beside it.
+//! gameinput), shown from the start with `LARP_PERF_OVERLAY=1`. Each
+//! press steps it forward: the full panel, a compact one of the frame
+//! rate alone, and off; `LARP_PERF_OVERLAY=2` starts at the compact
+//! panel. The settings menu, in the middle, shows beside it.
 //!
 //! Hidden, a present reads one atomic here. Shown, each of the title's
 //! frames at the host's present notes its time ([`frame`]), and four times a
@@ -25,10 +27,23 @@
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-/// Toggles of the panel so far, odd while it shows; [`UNREAD`] until the
-/// environment was read.
+/// Toggles of the panel so far: 1 the full panel, 2 the compact panel
+/// of the frame rate alone, 0 hidden (each press steps forward);
+/// [`UNREAD`] until the environment was read.
 static TOGGLES: AtomicU32 = AtomicU32::new(UNREAD);
 const UNREAD: u32 = u32::MAX;
+/// One cycle of a press: full, compact, hidden.
+const CYCLE: u32 = 3;
+
+/// The value of `LARP_PERF_OVERLAY` as the cycle's start: unset or
+/// empty/`0` hidden, `2` the compact panel, anything else the full one.
+fn env_start(raw: &str) -> u32 {
+    match raw.trim() {
+        "" | "0" => 0,
+        "2" => 2,
+        _ => 1,
+    }
+}
 
 /// [`TOGGLES`], read from the environment the first time.
 fn toggles() -> u32 {
@@ -36,18 +51,21 @@ fn toggles() -> u32 {
     if t != UNREAD {
         return t;
     }
-    let on = std::env::var("LARP_PERF_OVERLAY").is_ok_and(|v| !matches!(v.trim(), "" | "0"));
-    let _ = TOGGLES.compare_exchange(UNREAD, u32::from(on), Ordering::AcqRel, Ordering::Acquire);
+    let start = match std::env::var("LARP_PERF_OVERLAY").ok() {
+        Some(raw) => env_start(raw.as_str()),
+        None => 0,
+    };
+    let _ = TOGGLES.compare_exchange(UNREAD, start, Ordering::AcqRel, Ordering::Acquire);
     TOGGLES.load(Ordering::Acquire)
 }
 
-/// Shows the panel if it is hidden, hides it if it shows.
+/// Steps the panel forward: full, compact (the frame rate alone), hidden.
 pub fn toggle() {
     toggles();
     // Under the sampler's lock, so that a panel being made as it is hidden
     // is not shown after.
     let _sampler = sampler::lock();
-    if TOGGLES.fetch_add(1, Ordering::AcqRel).wrapping_add(1) % 2 == 0 {
+    if TOGGLES.fetch_add(1, Ordering::AcqRel).wrapping_add(1) % CYCLE == 0 {
         super::hide_corner();
     }
 }
@@ -82,7 +100,7 @@ mod sampler {
 
     use super::super::{Band, Panel, Row, Span, Tone};
     use crate::hostmem::{Place, Pool};
-    use super::{BUSY, COPIED, Ordering, PRESENTS, TOGGLES, toggles};
+    use super::{BUSY, COPIED, CYCLE, Ordering, PRESENTS, TOGGLES, toggles};
 
     /// The panel's width in characters, enough for "resolution" and a
     /// render and output size of 4K. The graph has a bar for each three
@@ -156,12 +174,12 @@ mod sampler {
     /// One of the title's frames reached the host's present (on either
     /// path).
     pub(crate) fn frame() {
-        if toggles() % 2 == 0 {
+        if toggles() % CYCLE == 0 {
             return;
         }
         let mut held = lock();
         let t = TOGGLES.load(Ordering::Acquire);
-        if t % 2 == 0 {
+        if t % CYCLE == 0 {
             return;
         }
         let now = Instant::now();
@@ -200,7 +218,7 @@ mod sampler {
         if s.presents.len() > PRESENT_SAMPLES {
             s.presents.pop_front();
         }
-        let panel = s.panel(now);
+        let panel = s.panel(now, t % CYCLE == 2);
         super::super::show_in_corner(panel);
     }
 
@@ -487,7 +505,7 @@ mod sampler {
     }
 
     impl Sampler {
-        fn panel(&mut self, now: Instant) -> Panel {
+        fn panel(&mut self, now: Instant, compact: bool) -> Panel {
             // The title's frames: the last second's rate, large, and its
             // frame time; after the rate, in brackets, what the swap chain
             // was given while frame generation runs.
@@ -533,6 +551,12 @@ mod sampler {
             } else {
                 head.push(span(0, "-", Tone::Dim));
                 head.push(span(3, "fps", Tone::Dim));
+            }
+            if compact {
+                return Panel {
+                    columns: COLUMNS,
+                    rows: vec![Row { band: Band::Head, spans: head }],
+                };
             }
             // The PC and the card: the processor with the process's private
             // memory in the PC's physical memory and the frame time; the
@@ -716,6 +740,34 @@ mod sampler {
     #[cfg(test)]
     mod tests {
         use super::{bare, fit, fsr, mode_key};
+        use super::super::{CYCLE, UNREAD, env_start};
+
+        #[test]
+        fn overlay_start_reads_the_environment_value() {
+            // Unset or empty/`0` starts hidden, `2` the compact panel,
+            // anything else the full one.
+            assert_eq!(env_start(""), 0);
+            assert_eq!(env_start("0"), 0);
+            assert_eq!(env_start(" 0 "), 0);
+            assert_eq!(env_start("2"), 2);
+            assert_eq!(env_start(" 2 "), 2);
+            assert_eq!(env_start("1"), 1);
+            assert_eq!(env_start("yes"), 1);
+        }
+
+        #[test]
+        fn presses_step_full_compact_hidden_around_the_cycle() {
+            // The presses of `toggle` from a shown start: 1 full, 2 compact,
+            // 3 hidden, 4 full again — the hides are where `% CYCLE` is 0.
+            assert_eq!(1 % CYCLE, 1);
+            assert_eq!(2 % CYCLE, 2);
+            assert_eq!(3 % CYCLE, 0);
+            assert_eq!(4 % CYCLE, 1);
+            // `UNREAD` itself falls on the hidden step of a cycle
+            // (`u32::MAX` is a multiple of three), but never reaches the
+            // guards: `toggles()` resolves it to a real start first.
+            assert_eq!(UNREAD % CYCLE, 0);
+        }
 
         #[test]
         fn names_lose_marks_clock_cores_and_graphics() {

@@ -17,7 +17,7 @@ larp is a compatibility layer that runs Xbox Series titles natively on Windows, 
 
 The first start builds the shaders for your card once. That takes 10–30 minutes, and the panel at the top counts it; nothing is frozen. Later starts take seconds.
 
-While running: **F10** opens the graphics settings (the same as the launcher's Graphics tab), **F9** shows the frame rate and memory use.
+While running: **F10** opens the graphics settings (the same as the launcher's Graphics tab), **F9** cycles the performance panel: first press the full panel with the frame rate and memory use, second press a compact one with just the frame rate, third press turns it off.
 
 | Your card | Console the launcher picks |
 |---|---|
