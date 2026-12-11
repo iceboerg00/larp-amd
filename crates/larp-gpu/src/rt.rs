@@ -67,7 +67,7 @@
 //! information (emitted into a layer buffer at the build, copied into the title's destination
 //! on the same list, which the layer puts back into title memory after the submission), and a
 //! compaction copy compacts the host structure to the size in that layer buffer. Without host
-//! ray tracing ([`ready`]: no hooks, or a device below tier 1.1) the calls make nothing, the
+//! ray tracing ([`ready`]: no hooks, a device below tier 1.1, or `LARP_RAY_TRACING` off) the calls make nothing, the
 //! prebuild is the console library's own and the title's memory functions run as they were
 //! ([`crate::bvh`]).
 //!
@@ -119,6 +119,14 @@ fn pool_bytes() -> u64 {
         .filter(|&mb| (1..4096).contains(&mb))
         .unwrap_or(POOL_MB);
     mb << 20
+}
+
+/// Whether host ray tracing is switched off, `LARP_RAY_TRACING` to `off` or `0` (a trim, any case);
+/// unset or anything else keeps it on. A bare word so the tests can check the parsing without
+/// touching the process's env.
+fn ray_tracing_off(raw: &str) -> bool {
+    let word = raw.trim().to_lowercase();
+    word == "off" || word == "0"
 }
 
 /// [`pool_bytes`] by default. Not measured: the triangles alive (a copy is 36 bytes a
@@ -193,13 +201,24 @@ static READY: OnceLock<Option<Ready>> = OnceLock::new();
 
 /// [`Ready`], made at the first ask (from a builder hook, the prebuild's or the structure
 /// memory's detour: no lock of the layer is held there, and making it runs a list of ours);
-/// `None` without the builder's hooks or below ray-tracing tier 1.1.
+/// `None` without the builder's hooks, below ray-tracing tier 1.1, or with `LARP_RAY_TRACING` off.
 fn ready() -> Option<&'static Ready> {
     if !crate::bvh::hooked() {
         return None;
     }
     READY
         .get_or_init(|| {
+            if std::env::var("LARP_RAY_TRACING")
+                .ok()
+                .map(|v| ray_tracing_off(&v))
+                .unwrap_or(false)
+            {
+                tracing::warn!(
+                    "host ray tracing: off, LARP_RAY_TRACING says off: the title's build, rehydrate and copy calls make no structures, and the \
+                     dispatches of the programs translated with host queries are dropped"
+                );
+                return None;
+            }
             let r = make_ready();
             if r.is_none() {
                 tracing::warn!(
@@ -5060,5 +5079,25 @@ mod live_parts_tests {
         assert_eq!(leases, [10]);
         assert_eq!(spans, [20]);
         assert_eq!(ranges, [30, 40]);
+    }
+}
+
+#[cfg(test)]
+mod ray_tracing_tests {
+    use super::ray_tracing_off;
+
+    #[test]
+    fn ray_tracing_off_reads_only_off_and_zero() {
+        assert!(ray_tracing_off("off"));
+        assert!(ray_tracing_off("OFF"));
+        assert!(ray_tracing_off(" 0 "));
+    }
+
+    #[test]
+    fn ray_tracing_off_keeps_it_on_for_anything_else() {
+        assert!(!ray_tracing_off(""));
+        assert!(!ray_tracing_off("on"));
+        assert!(!ray_tracing_off("1"));
+        assert!(!ray_tracing_off("offside"));
     }
 }
