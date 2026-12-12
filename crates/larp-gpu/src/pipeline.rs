@@ -387,6 +387,11 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
 /// the folder has one with an interface (`shader_replace::without_translation`),
 /// and the console resources its code reads, as [`translate`] gives them.
 fn untranslated(container: &[u8], hash: &str, stage: &str) -> Option<Translated> {
+    // The replacement's bytes only fit the portable view heap (`apply` refuses
+    // under another); the interface-from-layout path is refused the same way.
+    if !crate::shader_replace::fits_replacements() {
+        return None;
+    }
     use larp_shader::{Container, FourCC};
     let c = Container::parse(container).ok()?;
     let programs = larp_shader::native_programs(c.part(FourCC::DXIL)?.data).ok()?;

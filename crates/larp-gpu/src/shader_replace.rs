@@ -597,10 +597,33 @@ fn with_views(host: &HostShader, views: &[View]) -> Result<HostShader, String> {
     Ok(with)
 }
 
+/// Whether the host's view heap ends where the replacements' precompiled
+/// bytes expect: they have the portable heap's slots built in - the null
+/// slot ending the heap, the null slot ending the title's slots
+/// (`larp_shader::emit::view_title_limit`) and the heap's raw view at the
+/// first slot past them (`larp_shader::emit::heap_view_slot`). Under
+/// `LARP_VIEW_HEAP=uncapped` on a card that takes the larger heap those
+/// slots hold other views: the lighting and the ray-traced shadows read
+/// garbage and came out black (`crate::descriptor::host`'s probe). Refuse
+/// the replacements there; the translations clamp to the live limit.
+pub fn fits_replacements() -> bool {
+    (larp_shader::emit::view_heap_limit(), larp_shader::emit::view_title_limit())
+        == crate::descriptor::host::portable_view_limits()
+}
+
 /// Puts the replacement for program `hash` of `stage`, if the folder has a
 /// usable one, in place of `host`'s code, with the structure views it
 /// declares added to the interface. The file's path when it did.
 pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static Path> {
+    if !fits_replacements() {
+        REFUSED.fetch_add(1, Relaxed);
+        tracing::warn!(
+            hash,
+            stage,
+            "shader replacement refused: its bytes have the portable view heap's slots built in, the host's heap ends at another slot; the translation is used"
+        );
+        return None;
+    }
     let file = file(hash, stage)?;
     let with = match with_views(host, &file.views) {
         Ok(with) => with,
@@ -677,6 +700,9 @@ pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static 
 /// Program `hash` of `stage` does not translate: said if the folder has a
 /// replacement for it, which then is not used.
 pub fn untranslated(hash: &str, stage: &str) {
+    if !fits_replacements() {
+        return;
+    }
     let Some(file) = file(hash, stage) else {
         return;
     };
