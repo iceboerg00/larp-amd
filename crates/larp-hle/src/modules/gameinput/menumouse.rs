@@ -3,7 +3,8 @@
 //! `gameinput.rs` (v2026.12.04.01): the system cursor shows and points.
 //!
 //! On a menu the item under the cursor is selected (`mousehook`'s screen
-//! hook), left click is A, right click B, the wheel the d-pad's up and
+//! hook). Shops use explicit keyboard or controller confirmation. Elsewhere
+//! left click is A. Right click is B, the wheel the d-pad's up and
 //! down, the side buttons the shoulders. On the map the cursor is the map's
 //! own: dragging with the left (or middle) button pans it 1:1, the wheel
 //! zooms about the cursor, a left double-click is A (a waypoint), right
@@ -29,7 +30,18 @@ pub enum UiMode {
     #[default]
     None,
     Menu,
+    Shop,
     Map,
+}
+
+/// Keep a shop's confirmation dialog protected, without changing unrelated modals.
+pub(crate) fn menu_mode(cause: Option<&str>) -> UiMode {
+    match cause {
+        Some("hud_shop_menu") => UiMode::Shop,
+        Some("modal") if lock(&UI).mode == UiMode::Shop => UiMode::Shop,
+        Some(_) => UiMode::Menu,
+        None => UiMode::None,
+    }
 }
 
 /// Drag past this (squared pixels) before the map pans.
@@ -365,6 +377,11 @@ pub(crate) fn window_message(
         }
         wm::WM_LBUTTONDOWN | wm::WM_LBUTTONDBLCLK => {
             place(norm);
+            // Consume the message, but never queue A or latch a held purchase.
+            // Ui::sync also drops a pending click when entering/leaving the shop.
+            if mode == UiMode::Shop {
+                return true;
+            }
             ui.lmb.press(at, norm);
             if map {
                 ui.last_xy = Some(at);
@@ -499,7 +516,7 @@ pub(super) fn pad(mode: UiMode, buttons_held: u32) -> PadState {
     };
     if let Some((up, _)) = ui.wheel_now {
         match mode {
-            UiMode::Menu => pad.buttons |= if up { UP } else { DOWN },
+            UiMode::Menu | UiMode::Shop => pad.buttons |= if up { UP } else { DOWN },
             // The map without the zoom hook: the triggers zoom.
             _ => {
                 if up {
@@ -516,6 +533,38 @@ pub(super) fn pad(mode: UiMode, buttons_held: u32) -> PadState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shop_consumes_clicks_but_keeps_navigation_and_keyboard_confirm() {
+        let _guard = lock(&TEST_INPUT);
+        use UiMode::{Menu, Shop};
+        let send = |mode, msg, wp| window_message(mode, std::ptr::null_mut(), msg, wp, 0);
+        pad(UiMode::None, 0);
+        assert_eq!(menu_mode(Some("modal")), Menu);
+        assert!(send(Menu, wm::WM_LBUTTONDOWN, 1));
+        assert_eq!(pad(Menu, 2).buttons, A);
+        assert_eq!(menu_mode(Some("hud_shop_menu")), Shop);
+        assert_eq!(pad(Shop, 2), PadState::default());
+        for msg in [wm::WM_LBUTTONDOWN, wm::WM_LBUTTONDBLCLK] {
+            assert!(send(Shop, msg, 1));
+            assert_eq!(pad(Shop, 2), PadState::default());
+            assert_eq!(menu_mode(Some("modal")), Shop);
+            assert!(send(Shop, wm::WM_LBUTTONUP, 0));
+            assert_eq!(pad(Shop, 0), PadState::default());
+        }
+        let keyboard = PadState { buttons: A, ..Default::default() };
+        assert_eq!(super::super::with_keys(pad(Shop, 0), &keyboard), keyboard);
+        assert!(send(Shop, wm::WM_MOUSEWHEEL, 120 << 16));
+        assert_eq!(pad(Shop, 0).buttons, UP);
+        assert!(send(Shop, wm::WM_RBUTTONDOWN, 2));
+        assert_eq!(pad(Shop, 4).buttons & (A | B), B);
+        assert!(send(Shop, wm::WM_LBUTTONDOWN, 1));
+        assert_eq!(pad(Menu, 2), PadState::default());
+        assert_eq!(menu_mode(Some("modal")), Menu);
+        assert!(send(Menu, wm::WM_LBUTTONDOWN, 1));
+        assert_eq!(pad(Menu, 2).buttons, A);
+        pad(UiMode::None, 0);
+    }
 
     #[test]
     fn stationary_mouse_does_not_steal_map_cursor_and_pad_yields_it_back() {

@@ -747,11 +747,7 @@ pub fn ui_mode() -> UiMode {
     if map_active() {
         return UiMode::Map;
     }
-    if is_menu_or_paused() {
-        UiMode::Menu
-    } else {
-        UiMode::None
-    }
+    mm::menu_mode(menu_or_paused_cause())
 }
 
 /// The wheel zooms the map about the cursor (else the triggers zoom it).
@@ -1412,7 +1408,7 @@ unsafe fn walk_focus(
 /// The title's screens take their focus (`0x1422bf310`, `ecx` the count,
 /// `rdx` the screens): first, what the cursor moved onto is selected.
 unsafe extern "C" fn ui_screens_before(regs: *mut Regs) {
-    if ui_mode() != UiMode::Menu {
+    if !matches!(ui_mode(), UiMode::Menu | UiMode::Shop) {
         return;
     }
     let Some([nx, ny]) = mm::take_hover_if_moved() else {

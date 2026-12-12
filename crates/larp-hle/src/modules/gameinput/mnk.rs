@@ -919,6 +919,7 @@ impl Navigation {
         use super::menumouse::UiMode;
         match ui {
             UiMode::Map => Self::Map,
+            UiMode::Shop => Self::Shop,
             UiMode::Menu => match cause {
                 Some("hud_shop_menu" | "modal") => Self::Shop,
                 Some("no_local_player") => Self::Gameplay,
@@ -978,7 +979,7 @@ impl NavigationKeys {
         if self.held == [None; NAV_KEYS.len()] && keys.is_empty() {
             return stand_in_pad(keys, seat);
         }
-        let menu_alt = matches!(nav, Navigation::Map | Navigation::Tabs)
+        let menu_alt = matches!(nav, Navigation::Map | Navigation::Tabs | Navigation::Shop)
             && keys.iter().any(|k| binding_held(0x12, k));
         let mut next = [None; NAV_KEYS.len()];
         let mut extra = 0;
@@ -992,7 +993,7 @@ impl NavigationKeys {
                 physical => physical,
             };
             if let Some(i) = NAV_KEYS.iter().position(|v| *v == vk) {
-                // Keep Alt+Tab and Alt+Enter out of the pause UI, even if Alt is released first.
+                // Keep system shortcuts out of menus, including purchase confirmation.
                 let requested = if menu_alt && matches!(vk, VK_TAB | VK_RETURN) {
                     WAIT_FOR_RELEASE
                 } else {
@@ -1360,6 +1361,16 @@ mod tests {
                 assert_eq!(p.buttons, direction);
             }
         }
+    }
+
+    #[test]
+    fn shop_enter_confirms_but_alt_enter_does_not_buy() {
+        let mut keys = NavigationKeys::default();
+        let mut read = |vks: &[u8]| keys.read(&held(vks), VehicleSeat::None, Navigation::Shop);
+        assert_eq!(read(&[0xA4, VK_RETURN]).buttons, 0);
+        assert_eq!(read(&[VK_RETURN]).buttons, 0);
+        read(&[]);
+        assert_eq!(read(&[VK_RETURN]).buttons, A);
     }
 
     #[test]
