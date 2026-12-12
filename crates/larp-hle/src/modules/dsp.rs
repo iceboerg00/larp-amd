@@ -38,9 +38,10 @@ const FFT_LOG2: u32 = 11;
 const IR_SENTINEL: u32 = 0xFFFF_ACE1;
 const IFFT_SCALE: f32 = 2.0 / (FFT_SIZE as f32);
 
-/// Whether mono convolutions are computed (`LARP_DSP_CONVOLVE=0`: their outputs are silence,
-/// as before the DSP was computed; the speakers in the world, TVs and phone calls, go quiet).
-/// An idea from the Gimzzy build (GPL-3.0), against crackling sound.
+/// Whether mono convolutions are computed (`LARP_DSP_CONVOLVE=0`: supported convolution
+/// streams play their raw samples with the title's gains instead, so world speakers, TVs
+/// and phone calls stay audible without the reverb). An idea from the Gimzzy build
+/// (GPL-3.0), against crackling sound.
 fn convolve_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("LARP_DSP_CONVOLVE").is_none_or(|v| v != "0"))
@@ -57,6 +58,17 @@ fn dsp_gain() -> f32 {
             .filter(|g| g.is_finite())
             .map_or(1.0, |g| g.clamp(0.0, 4.0))
     })
+}
+
+/// Writes the input samples through the title's gain ramp without convolving:
+/// what `LARP_DSP_CONVOLVE=0` runs, so voices (phone calls) stay audible with
+/// the reverb switch off.
+fn copy_with_gains(input: &[f32], output: &mut [f32], gains: [f32; 2]) {
+    let first = gains[0];
+    let step = (gains[1] - first) / (BLOCK_SIZE as f32);
+    for i in 0..BLOCK_SIZE {
+        output[i] = input[i] * (first + step * (i as f32));
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -425,7 +437,8 @@ pub extern "system" fn XDspDeactivate(stream: *mut Stream) -> HRESULT {
 }
 
 /// Processes one block and publishes completion: mono 1024-sample convolution
-/// runs on the CPU; unsupported modes write silence.
+/// runs on the CPU; with `LARP_DSP_CONVOLVE=0` supported streams keep their
+/// raw samples under the command gains; unsupported modes write silence.
 pub extern "system" fn XDspSubmitCommand(
     stream: *mut Stream,
     command: *const Command,
@@ -439,7 +452,6 @@ pub extern "system" fn XDspSubmitCommand(
     if !command.output.is_null() {
         if let Some(conv) = stream.convolution.as_mut()
             && !command.input.is_null()
-            && convolve_on()
         {
             // SAFETY: mono 1024-sample convolution stream; title provides one
             // `BLOCK_SIZE` input block and one `BLOCK_SIZE` output block.
@@ -450,7 +462,14 @@ pub extern "system" fn XDspSubmitCommand(
                 )
             };
             let gain = dsp_gain();
-            conv.process(input, output, command.gains.map(|g| g * gain));
+            let gains = command.gains.map(|g| g * gain);
+            if convolve_on() {
+                conv.process(input, output, gains);
+            } else {
+                // `LARP_DSP_CONVOLVE=0`: raw samples under the gains, not silence,
+                // so phone calls and world speakers stay audible (issue #988).
+                copy_with_gains(input, output, gains);
+            }
         } else {
             let samples = (stream.frames * stream.channels) as usize;
             // SAFETY: the title's output buffer holds one block of the stream.
@@ -591,6 +610,21 @@ mod tests {
 
         conv.process(&zeros, &mut output, [1.0, 1.0]);
         assert!(output.iter().all(|&s| s.abs() < 1e-6));
+    }
+
+    #[test]
+    fn raw_pass_keeps_the_title_gains() {
+        let input = vec![1.0f32; BLOCK_SIZE];
+        let mut output = vec![0.0f32; BLOCK_SIZE];
+        copy_with_gains(&input, &mut output, [0.25, 0.75]);
+        for (i, &sample) in output.iter().enumerate() {
+            let expected = 0.25 + 0.5 * (i as f32 / BLOCK_SIZE as f32);
+            assert!(
+                (sample - expected).abs() < 1e-6,
+                "sample {i}: got {sample}, expected {expected}"
+            );
+        }
+        assert!(output.iter().all(|&s| s > 0.0));
     }
 
     #[test]
