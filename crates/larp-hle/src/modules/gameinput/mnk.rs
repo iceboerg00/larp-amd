@@ -30,7 +30,8 @@
 //! The map accepts left or middle drag, wheel zoom and a left double-click
 //! for a waypoint. Menus accept hover, a single click and wheel navigation.
 //! In normal binding mode, Q/E switch pages, Tab exits the pause screen,
-//! and W/S navigate shops. Hold an unbound G before W/S for in-world lists.
+//! and W/S navigate the map sidebar and shops. Hold an unbound G before W/S
+//! for in-world lists.
 //! The keyboard also works alongside a connected controller.
 
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
@@ -949,13 +950,14 @@ impl Navigation {
             // Close the pause map like Esc. A is the same action as a waypoint click.
             VK_TAB if matches!(self, Self::Map | Self::Tabs) => MENU,
             VK_RETURN if self == Self::Map => A,
-            b'W' if matches!(self, Self::Shop | Self::InWorldList) => UP,
-            b'S' if matches!(self, Self::Shop | Self::InWorldList) => DOWN,
+            b'W' if matches!(self, Self::Map | Self::Shop | Self::InWorldList) => UP,
+            b'S' if matches!(self, Self::Map | Self::Shop | Self::InWorldList) => DOWN,
             _ if self == Self::InWorldList => 0,
             b'Q' if self != Self::Gameplay => LEFT_SHOULDER,
             b'E' if self != Self::Gameplay => RIGHT_SHOULDER,
-            VK_LEFT if matches!(self, Self::Map | Self::VehicleWheel) => LEFT_SHOULDER,
-            VK_RIGHT if matches!(self, Self::Map | Self::VehicleWheel) => RIGHT_SHOULDER,
+            // Keep the map D-pad free for its sidebar. Q/E already switch tabs.
+            VK_LEFT if self == Self::VehicleWheel => LEFT_SHOULDER,
+            VK_RIGHT if self == Self::VehicleWheel => RIGHT_SHOULDER,
             _ => 0,
         }
     }
@@ -1278,7 +1280,7 @@ mod tests {
             ] {
                 assert_eq!(
                     press(vk, mode).buttons,
-                    if matches!(mode, Map | VehicleWheel) {
+                    if mode == VehicleWheel {
                         button
                     } else {
                         direction
@@ -1319,6 +1321,45 @@ mod tests {
             (p.right_trigger, p.buttons, p.left_x),
             (1., RIGHT_SHOULDER, -1.)
         );
+    }
+
+    #[test]
+    fn map_sidebar_uses_directions_without_movement_or_throttle() {
+        use Navigation::*;
+        for seat in [VehicleSeat::None, VehicleSeat::Driver] {
+            for (vk, arrow, button) in [(b'W', VK_UP, UP), (b'S', VK_DOWN, DOWN)] {
+                let mut nav = NavigationKeys::default();
+                // Gameplay movement uses physical scan codes, including on non-US layouts.
+                let movement = [KeyState {
+                    virtual_key: vk,
+                    scan_code: if vk == b'W' { 0x11 } else { 0x1f },
+                    ..Default::default()
+                }];
+                let expected = stand_in_pad(&held(&[arrow]), seat);
+                let mut direction = PadState::default();
+                direction.buttons = button;
+                assert_eq!(expected, direction);
+                assert_eq!(nav.read(&movement, seat, Map), expected);
+                let both = [movement[0], held(&[arrow])[0]];
+                assert_eq!(nav.read(&both, seat, Map), expected);
+                // Holding a selection through map exit must not move the player.
+                assert_eq!(nav.read(&movement, seat, Gameplay), PadState::default());
+                nav.read(&[], seat, Gameplay);
+                let normal = stand_in_pad(&movement, seat);
+                assert_ne!(normal, PadState::default());
+                assert_eq!(nav.read(&movement, seat, Gameplay), normal);
+                assert_eq!(nav.read(&movement, seat, Map), PadState::default());
+                nav.read(&[], seat, Map);
+                assert_eq!(nav.read(&movement, seat, Map), expected);
+            }
+        }
+        for (arrow, direction) in [(VK_LEFT, LEFT), (VK_RIGHT, RIGHT)] {
+            let mut nav = NavigationKeys::default();
+            for mode in [Tabs, Map, Tabs, Map] {
+                let p = nav.read(&held(&[arrow]), VehicleSeat::None, mode);
+                assert_eq!(p.buttons, direction);
+            }
+        }
     }
 
     #[test]
