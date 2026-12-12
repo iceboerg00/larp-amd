@@ -24,9 +24,11 @@ impl Tables {
 }
 
 /// Unpacks `src`, a stream of BC format `bc`, into `dst`, whose length gives
-/// the block count. `dst` is left untouched on an error. Each thread keeps the
-/// crate's record buffer between calls (up to that of a 4 MiB BC6H or BC7
-/// request), so a warm worker decodes without allocating.
+/// the block count. The stream carries no size: bytes after its end are
+/// ignored, a stream that runs out is an error, and `dst` is left untouched on
+/// an error. Each thread keeps the crate's record buffer between calls (up to
+/// that of a 4 MiB BC6H or BC7 request), so a warm worker decodes without
+/// allocating.
 pub fn decode(bc: u8, src: &[u8], dst: &mut [u8], tables: &Tables) -> Result<(), Error> {
     fast_bcpack::decode(bc, src, dst, &tables.0)
 }
@@ -58,13 +60,41 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_nonzero_byte_after_the_stream() {
+    fn ignores_the_bytes_after_the_stream_and_refuses_a_short_one() {
+        use fast_bcpack::{encode, format::Mode};
         let tables = Tables::builtin().unwrap();
-        let mut packed = unhex(BC1);
-        packed.push(1);
-        let mut out = [7; 8];
-        assert!(decode(1, &packed, &mut out, &tables).is_err());
-        assert_eq!(out, [7; 8]);
+        for (bc, mode) in [
+            (1, Mode::Bc1),
+            (3, Mode::Bc3),
+            (4, Mode::Bc4),
+            (5, Mode::Bc5),
+            (6, Mode::Bc6h),
+            (7, Mode::Bc7),
+        ] {
+            for blocks in [255, 256, 257] {
+                let (packed, _) = encode::synthetic(mode, blocks as u64, blocks, 64, &tables.0);
+                let mut want = vec![0; blocks * mode.block_bytes()];
+                decode(bc, &packed, &mut want, &tables).unwrap();
+                for (len, byte) in [1, 31, 257]
+                    .into_iter()
+                    .flat_map(|n| [(n, 0), (n, 1), (n, 0xff)])
+                {
+                    let followed = [&packed[..], &vec![byte; len]].concat();
+                    let mut out = vec![7; want.len()];
+                    decode(bc, &followed, &mut out, &tables).unwrap();
+                    assert!(
+                        out == want,
+                        "BC{bc}, {blocks} blocks, then {len} x {byte:#04x}"
+                    );
+                }
+                let mut kept = vec![7; want.len()];
+                assert!(decode(bc, &packed[..packed.len() - 1], &mut kept, &tables).is_err());
+                assert!(
+                    kept.iter().all(|&b| b == 7),
+                    "BC{bc}, {blocks} blocks: a refusal wrote"
+                );
+            }
+        }
     }
 
     struct Case {
@@ -277,15 +307,25 @@ mod tests {
                 continue;
             }
             for cut in [1, packed.len() / 2] {
-                let truncated = decode(case.bc, &packed[..cut], &mut out, &tables);
+                let mut kept = vec![7; case.size];
+                let truncated = decode(case.bc, &packed[..cut], &mut kept, &tables);
                 assert!(truncated.is_err(), "{} cut at {cut}", case.name);
+                assert!(
+                    kept.iter().all(|&b| b == 7),
+                    "{} cut at {cut} wrote",
+                    case.name
+                );
             }
-            let mut padded = [&packed[..], &[0; 8]].concat();
-            decode(case.bc, &padded, &mut out, &tables).expect(case.name);
-            assert_eq!(fnv(&out), case.hash, "{} padded with zeros", case.name);
-            padded.push(1);
-            let tail = decode(case.bc, &padded, &mut out, &tables);
-            assert!(tail.is_err(), "{} with a nonzero tail", case.name);
+            for byte in [0, 1, 0xff] {
+                let followed = [&packed[..], &[byte; 8]].concat();
+                decode(case.bc, &followed, &mut out, &tables).expect(case.name);
+                assert_eq!(
+                    fnv(&out),
+                    case.hash,
+                    "{} followed by {byte:#04x}",
+                    case.name
+                );
+            }
         }
     }
 }
