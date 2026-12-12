@@ -24,6 +24,7 @@ use super::xasync::{E_INVALIDARG, E_NOTIMPL};
 use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleExport, HleModule};
 
+pub(crate) mod menumouse;
 pub mod mnk;
 pub mod mouse;
 mod playstation;
@@ -170,6 +171,9 @@ impl Packets {
                 (down >> 16 & 1, down >> 17 & 1),
             );
             self.down[slot] = down;
+        }
+        if pad.pressed() && mnk::enabled() {
+            menumouse::on_pad_activity();
         }
         if !HOST_PAD_USED.load(Ordering::Relaxed) && pad.pressed() {
             HOST_PAD_USED.store(true, Ordering::Relaxed);

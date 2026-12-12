@@ -27,10 +27,11 @@
 //! - the weapon wheel: while it is open the mouse pushes the right stick
 //!   toward where it moves (`LARP_WHEEL_SENS`, default 0.008).
 //!
-//! Left out from Darner: the world map's mouse cursor and drag, mouse hover
-//! and clicks in the title's menus, mouse wheel bindings, the vehicle camera
-//! auto-center bypass and the F1 settings rows. The keyboard keeps pressing
-//! the pad when a host pad is in use as well.
+//! The map accepts left or middle drag, wheel zoom and a left double-click
+//! for a waypoint. Menus accept hover, a single click and wheel navigation.
+//! In normal binding mode, Q/E switch pages, Tab exits the pause screen,
+//! and W/S navigate shops. Hold an unbound G before W/S for in-world lists.
+//! The keyboard also works alongside a connected controller.
 
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};
@@ -140,7 +141,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn now_us() -> u64 {
+pub(crate) fn now_us() -> u64 {
     static START: LazyLock<Instant> = LazyLock::new(Instant::now);
     START.elapsed().as_micros() as u64
 }
@@ -608,8 +609,22 @@ static SWALLOWED: AtomicU32 = AtomicU32::new(0);
 /// The block and time of the last delta handed out, and the delta: both of
 /// the title's look cameras may ask within one frame.
 static BLEND_LATCH: Mutex<(usize, u64, i32, i32)> = Mutex::new((0, 0, 0, 0));
-/// The weapon wheel's stick, from the mouse, and whether the wheel was open.
-static WHEEL: Mutex<(f32, f32, bool)> = Mutex::new((0.0, 0.0, false));
+// Mouse port from VGLALALA/vodka-rdna v1.2.1 (Darner), GPL-3.0. Adapted for larp-amd 4.6.1.
+static WHEEL: Mutex<(f32, f32)> = Mutex::new((0.0, 0.0));
+static STICK_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+pub(crate) fn stick_routed() -> bool {
+    STICK_MODE.load(Ordering::Acquire) != 0
+}
+fn positional(pos: (f32, f32), delta: (i32, i32), scale: f32) -> (f32, f32) {
+    let x = pos.0 + delta.0 as f32 * scale;
+    let y = pos.1 - delta.1 as f32 * scale;
+    let divisor = x.hypot(y).max(1.0);
+    (x / divisor, y / divisor)
+}
+fn manual_stick(keys: &[KeyState]) -> bool {
+    let key = |vk| keys.iter().any(|k| binding_held(vk, k));
+    key(0x12) && !key(VK_RETURN) && !key(VK_TAB)
+}
 
 pub fn mouse_captured() -> bool {
     CAPTURED.load(Ordering::Relaxed)
@@ -757,6 +772,7 @@ fn apply_capture(capture: bool) {
     RAW_DX.store(0, Ordering::Relaxed);
     RAW_DY.store(0, Ordering::Relaxed);
     let hwnd = GAME_HWND.load(Ordering::Relaxed) as HWND;
+    mousehook::reset_camera_lock();
     if capture {
         // Buttons already down (the click that took it) stay the player's own.
         SWALLOWED.store(LATCHED.load(Ordering::Relaxed), Ordering::Relaxed);
@@ -820,31 +836,44 @@ pub(crate) fn toggle_capture() {
 }
 
 /// The mouse buttons as the pad, by seat, and the weapon wheel's stick.
-fn mouse_pad(seat: VehicleSeat) -> PadState {
+fn mouse_pad(seat: VehicleSeat, manual: bool, keyboard_look: bool) -> PadState {
     let mut pad = PadState::default();
     let wheel = mouse_captured() && mousehook::is_radial_wheel_active();
-    {
-        let mut w = lock(&WHEEL);
-        if wheel {
-            let (dx, dy) = (
-                RAW_DX.swap(0, Ordering::AcqRel),
-                RAW_DY.swap(0, Ordering::AcqRel),
-            );
-            let (mut x, mut y) = (w.0 + dx as f32 * *WHEEL_SENS, w.1 - dy as f32 * *WHEEL_SENS);
-            let len = (x * x + y * y).sqrt();
-            if len > 1.0 {
-                (x, y) = (x / len, y / len);
+    let mode = if !mouse_captured() {
+        0
+    } else if wheel {
+        1
+    } else if manual {
+        2
+    } else if mousehook::camera_locked_for_minigame() {
+        3
+    } else {
+        0
+    };
+    let previous = STICK_MODE.swap(mode, Ordering::AcqRel);
+    if previous != mode {
+        *lock(&WHEEL) = (0., 0.);
+        *lock(&BLEND_LATCH) = (0, 0, 0, 0);
+        RAW_DX.store(0, Ordering::Relaxed);
+        RAW_DY.store(0, Ordering::Relaxed);
+    }
+    if mode != 0 {
+        let mut pos = lock(&WHEEL);
+        let delta = (
+            RAW_DX.swap(0, Ordering::AcqRel),
+            RAW_DY.swap(0, Ordering::AcqRel),
+        );
+        if keyboard_look && !wheel {
+            *pos = (0., 0.);
+        } else {
+            let scale = if wheel { *WHEEL_SENS } else { 0.045 * 0.06 };
+            *pos = positional(*pos, delta, scale);
+            let len = pos.0.hypot(pos.1);
+            if !wheel {
+                (pad.right_x, pad.right_y) = *pos;
+            } else if len >= WHEEL_DEADZONE {
+                (pad.right_x, pad.right_y) = (pos.0 / len, pos.1 / len);
             }
-            *w = (x, y, true);
-            if len >= WHEEL_DEADZONE {
-                // Pushed all the way toward the sector.
-                (pad.right_x, pad.right_y) = (x / len, y / len);
-            }
-        } else if w.2 {
-            // The wheel closed: what the mouse did on it does not turn the camera.
-            *w = (0.0, 0.0, false);
-            RAW_DX.store(0, Ordering::Relaxed);
-            RAW_DY.store(0, Ordering::Relaxed);
         }
     }
     if !mouse_captured() {
@@ -871,14 +900,194 @@ fn mouse_pad(seat: VehicleSeat) -> PadState {
     pad
 }
 
+// The same physical key must never press both a shoulder and a d-pad direction.
+// Interpret only keyboard events here, before merging real controller and mouse input.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Navigation {
+    #[default]
+    Gameplay,
+    InWorldList,
+    Shop,
+    Tabs,
+    Map,
+    VehicleWheel,
+}
+
+impl Navigation {
+    fn select(ui: super::menumouse::UiMode, cause: Option<&str>, vehicle_wheel: bool) -> Self {
+        use super::menumouse::UiMode;
+        match ui {
+            UiMode::Map => Self::Map,
+            UiMode::Menu => match cause {
+                Some("hud_shop_menu" | "modal") => Self::Shop,
+                Some("no_local_player") => Self::Gameplay,
+                // The map handler is inactive during tab changes. sys_pause and
+                // extra_pause still describe a menu. Even a second read of the
+                // cause returning None must not reverse Q while UI mode is Menu.
+                _ => Self::Tabs,
+            },
+            UiMode::None if vehicle_wheel => Self::VehicleWheel,
+            UiMode::None => Self::Gameplay,
+        }
+    }
+    // In-world prompts (such as pump choices) can keep the camera captured
+    // and never raise the ordinary shop flag. G is a momentary modifier
+    // only while unbound. Never infer a menu from a jump or enter-vehicle key.
+    fn with_list_key(self, keys: &[KeyState], bindings: &Bindings) -> Self {
+        if self == Self::Gameplay
+            && keys.iter().any(|k| binding_held(b'G', k))
+            && !bindings.buttons.iter().any(|&(vk, _)| vk == b'G')
+            && !bindings.axes.iter().any(|axis| axis.contains(&b'G'))
+        {
+            Self::InWorldList
+        } else {
+            self
+        }
+    }
+    fn button(self, vk: u8) -> u32 {
+        match vk {
+            // Close the pause map like Esc. A is the same action as a waypoint click.
+            VK_TAB if matches!(self, Self::Map | Self::Tabs) => MENU,
+            VK_RETURN if self == Self::Map => A,
+            b'W' if matches!(self, Self::Shop | Self::InWorldList) => UP,
+            b'S' if matches!(self, Self::Shop | Self::InWorldList) => DOWN,
+            _ if self == Self::InWorldList => 0,
+            b'Q' if self != Self::Gameplay => LEFT_SHOULDER,
+            b'E' if self != Self::Gameplay => RIGHT_SHOULDER,
+            VK_LEFT if matches!(self, Self::Map | Self::VehicleWheel) => LEFT_SHOULDER,
+            VK_RIGHT if matches!(self, Self::Map | Self::VehicleWheel) => RIGHT_SHOULDER,
+            _ => 0,
+        }
+    }
+}
+
+const NAV_KEYS: [u8; 8] = [b'W', b'S', b'Q', b'E', VK_LEFT, VK_RIGHT, VK_TAB, VK_RETURN];
+const WAIT_FOR_RELEASE: u32 = u32::MAX;
+#[derive(Default)]
+struct NavigationKeys {
+    held: [Option<u32>; NAV_KEYS.len()],
+}
+static NAVIGATION_KEYS: Mutex<NavigationKeys> = Mutex::new(NavigationKeys {
+    held: [None; NAV_KEYS.len()],
+});
+
+impl NavigationKeys {
+    fn read(&mut self, keys: &[KeyState], seat: VehicleSeat, nav: Navigation) -> PadState {
+        if self.held == [None; NAV_KEYS.len()] && keys.is_empty() {
+            return stand_in_pad(keys, seat);
+        }
+        let menu_alt = matches!(nav, Navigation::Map | Navigation::Tabs)
+            && keys.iter().any(|k| binding_held(0x12, k));
+        let mut next = [None; NAV_KEYS.len()];
+        let mut extra = 0;
+        let mut filtered = Vec::new();
+        let mut skip = false;
+        for (index, k) in keys.iter().enumerate() {
+            // Match binding_held: a physical letter wins. With no matching
+            // scan code use the virtual key, so Q cannot leak into RB.
+            let vk = match pad_key(k) {
+                0 => k.virtual_key,
+                physical => physical,
+            };
+            if let Some(i) = NAV_KEYS.iter().position(|v| *v == vk) {
+                // Keep Alt+Tab and Alt+Enter out of the pause UI, even if Alt is released first.
+                let requested = if menu_alt && matches!(vk, VK_TAB | VK_RETURN) {
+                    WAIT_FOR_RELEASE
+                } else {
+                    nav.button(vk)
+                };
+                let role = match self.held[i] {
+                    // A movement key pressed before G stays movement until released.
+                    Some(0) if nav == Navigation::InWorldList && matches!(vk, b'W' | b'S') => 0,
+                    // A direction held to bring up the radio must stay down for the wheel's lifetime.
+                    Some(0)
+                        if nav == Navigation::VehicleWheel && matches!(vk, VK_LEFT | VK_RIGHT) =>
+                    {
+                        0
+                    }
+                    // Do not auto-scroll when entering a shop while moving, or drive away
+                    // when leaving a menu with W held. Wait for a fresh press.
+                    Some(old) if old != requested => WAIT_FOR_RELEASE,
+                    _ => requested,
+                };
+                next[i] = Some(role);
+                if role != 0 {
+                    if !skip {
+                        filtered.extend_from_slice(&keys[..index]);
+                        skip = true;
+                    }
+                    if role != WAIT_FOR_RELEASE {
+                        extra |= role;
+                    }
+                    continue;
+                }
+            }
+            if skip {
+                filtered.push(*k);
+            }
+        }
+        self.held = next;
+        let mut k = stand_in_pad(if skip { &filtered } else { keys }, seat);
+        k.buttons |= extra;
+        k
+    }
+}
+
 /// One poll's stand-in pad from the keys and the mouse; also takes the mouse
 /// or lets it go for what is on the screen.
 pub(super) fn pad(keys: &[KeyState]) -> PadState {
-    let in_menu = mousehook::is_menu_or_paused() || crate::settings::is_open();
-    apply_capture(USER_WANTS.load(Ordering::Relaxed) && focused() && !in_menu);
+    use super::menumouse::{self, UiMode};
+    let foreground = focused();
+    let ui = if foreground {
+        mousehook::ui_mode()
+    } else {
+        UiMode::None
+    };
+    let cause = mousehook::menu_or_paused_cause();
+    let in_menu = ui != UiMode::None || cause.is_some() || crate::settings::is_open();
+    let mut physical = 0u32;
+    if ui != UiMode::None {
+        for vk in [1, 2, 4, 5, 6] {
+            // SAFETY: Win32 read-only key state for the foreground window.
+            if unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk) } < 0
+            {
+                physical |= 1 << vk;
+            }
+        }
+    }
+    let ui_pad = menumouse::pad(ui, physical);
+    apply_capture(USER_WANTS.load(Ordering::Relaxed) && foreground && !in_menu);
     let seat = mousehook::vehicle_seat();
-    let k = stand_in_pad(keys, seat);
-    let m = mouse_pad(seat);
+    let manual = !*BINDINGS_ONLY && manual_stick(keys);
+    // Only the actual interaction (or deliberate Alt override) changes W/S into left-stick Y.
+    // A temporarily stationary camera by itself must never cut the throttle.
+    let wheel = mouse_captured() && mousehook::is_radial_wheel_active();
+    let interaction =
+        mouse_captured() && (manual || mousehook::minigame_controls_active()) && !wheel;
+    let nav = Navigation::select(
+        ui,
+        cause,
+        wheel
+            && matches!(
+                seat,
+                VehicleSeat::Driver | VehicleSeat::Passenger | VehicleSeat::AircraftPilot
+            ),
+    );
+    let nav = if foreground && !in_menu && !wheel && !manual {
+        nav.with_list_key(keys, &BINDINGS)
+    } else {
+        nav
+    };
+    let key_seat = if interaction { VehicleSeat::None } else { seat };
+    let k = if *BINDINGS_ONLY {
+        stand_in_pad(keys, key_seat)
+    } else {
+        lock(&NAVIGATION_KEYS).read(keys, key_seat, nav)
+    };
+    let m = mouse_pad(seat, manual, k.right_x != 0.0 || k.right_y != 0.0);
+    if ui != UiMode::None {
+        return super::with_keys(ui_pad, &k);
+    }
     let further = |a: f32, b: f32| if b.abs() > a.abs() { b } else { a };
     PadState {
         buttons: k.buttons | m.buttons,
@@ -913,6 +1122,22 @@ mod tests {
     }
 
     #[test]
+    fn mouse_stick_holds_angle_and_clamps_radius() {
+        let p = positional((0., 0.), (300, -400), 0.01);
+        assert!((p.0 - 0.6).abs() < 1e-5 && (p.1 - 0.8).abs() < 1e-5);
+        assert_eq!(positional(p, (0, 0), 0.01), p);
+        assert_eq!(positional((0., 0.), (-1, 1), 0.25), (-0.25, -0.25));
+    }
+    #[test]
+    fn alt_override_avoids_windows_shortcuts() {
+        assert!(manual_stick(&held(&[0xA4])));
+        assert!(manual_stick(&held(&[0xA5])));
+        for vk in [VK_TAB, VK_RETURN] {
+            assert!(!manual_stick(&held(&[0xA4, vk])));
+        }
+        assert!(!manual_stick(&held(&[0xA2, 0xA0])));
+    }
+    #[test]
     fn darners_default_file_parses() {
         let b = parse(DEFAULT_BINDINGS).unwrap();
         assert!(b.buttons.contains(&(0x20, X)));
@@ -928,7 +1153,11 @@ mod tests {
 
     #[test]
     fn azerty_keys_match_bindings_by_place_only() {
-        let key = |scan_code, vk: u8| KeyState { scan_code, virtual_key: vk, ..Default::default() };
+        let key = |scan_code, vk: u8| KeyState {
+            scan_code,
+            virtual_key: vk,
+            ..Default::default()
+        };
         // AZERTY: printed Q at the US A place, printed A at the US Q place.
         assert!(binding_held(b'A', &key(0x1E, b'Q')));
         assert!(!binding_held(b'Q', &key(0x1E, b'Q')));
@@ -949,5 +1178,197 @@ mod tests {
         assert_eq!((on_foot.left_y, on_foot.right_trigger), (1.0, 0.0));
         let driving = stand_in_pad(&w, VehicleSeat::Driver);
         assert_eq!((driving.left_y, driving.right_trigger), (0.0, 1.0));
+    }
+
+    #[test]
+    fn world_list_modifier_respects_existing_bindings_and_input_order() {
+        use Navigation::*;
+        let g = held(&[b'G']);
+        let unbound = parse("MoveUp = W\nMoveDown = S\n").unwrap();
+        for bound in ["A = G\n", "MoveUp = G\n"] {
+            assert_eq!(Gameplay.with_list_key(&g, &parse(bound).unwrap()), Gameplay);
+        }
+        for other in [Tabs, Map, VehicleWheel, Shop] {
+            assert_eq!(other.with_list_key(&g, &unbound), other);
+        }
+        assert_eq!(Gameplay.with_list_key(&g, &unbound), InWorldList);
+        for (key, dir) in [(b'W', UP), (b'S', DOWN)] {
+            let mut nav = NavigationKeys::default();
+            let mut press = |mode, keys: &[u8]| nav.read(&held(keys), VehicleSeat::Driver, mode);
+            let movement = press(Gameplay, &[key]);
+            assert_eq!(press(InWorldList, &[key]), movement);
+            press(InWorldList, &[]);
+            assert_eq!(
+                press(InWorldList, &[key]),
+                PadState {
+                    buttons: dir,
+                    ..Default::default()
+                }
+            );
+            assert_eq!(press(Gameplay, &[key]), PadState::default());
+            press(Gameplay, &[]);
+            assert_eq!(press(Gameplay, &[key]), movement);
+        }
+    }
+
+    #[test]
+    fn navigation_contexts() {
+        use super::super::menumouse::UiMode;
+        use Navigation::*;
+        assert_eq!(
+            Navigation::select(UiMode::Menu, Some("hud_shop_menu"), false),
+            Shop
+        );
+        assert_eq!(Navigation::select(UiMode::Menu, Some("modal"), false), Shop);
+        assert_eq!(
+            Navigation::select(UiMode::Menu, Some("hud_pause_menu"), false),
+            Tabs
+        );
+        assert_eq!(
+            Navigation::select(UiMode::Map, Some("frontend"), false),
+            Map
+        );
+        for cause in [
+            Some("sys_pause"),
+            Some("extra_pause"),
+            Some("frontend"),
+            Some("menu_pause"),
+            Some("user_pause"),
+            None,
+        ] {
+            assert_eq!(Navigation::select(UiMode::Menu, cause, false), Tabs);
+        }
+        assert_eq!(
+            Navigation::select(UiMode::Menu, Some("no_local_player"), false),
+            Gameplay
+        );
+        assert_eq!(Navigation::select(UiMode::None, None, true), VehicleWheel);
+        assert_eq!(
+            Navigation::select(UiMode::None, Some("hud_shop_menu"), false),
+            Gameplay
+        );
+    }
+
+    #[test]
+    fn contextual_nav_only_one_action() {
+        use Navigation::*;
+        let key = |vk| KeyState {
+            virtual_key: vk,
+            scan_code: LETTER_POSITIONS
+                .iter()
+                .find(|(_, v)| *v == vk)
+                .map_or(0, |p| p.0),
+            ..Default::default()
+        };
+        let press = |vk, mode| NavigationKeys::default().read(&[key(vk)], VehicleSeat::None, mode);
+        for (vk, button) in [(b'W', UP), (b'S', DOWN), (VK_UP, UP), (VK_DOWN, DOWN)] {
+            let p = press(vk, Shop);
+            assert_eq!(
+                (p.buttons, p.left_y, p.left_trigger, p.right_trigger),
+                (button, 0., 0., 0.)
+            );
+        }
+        for mode in [Map, VehicleWheel, Tabs, Shop] {
+            for (vk, button) in [(b'Q', LEFT_SHOULDER), (b'E', RIGHT_SHOULDER)] {
+                assert_eq!(press(vk, mode).buttons, button);
+            }
+            for (vk, button, direction) in [
+                (VK_LEFT, LEFT_SHOULDER, LEFT),
+                (VK_RIGHT, RIGHT_SHOULDER, RIGHT),
+            ] {
+                assert_eq!(
+                    press(vk, mode).buttons,
+                    if matches!(mode, Map | VehicleWheel) {
+                        button
+                    } else {
+                        direction
+                    }
+                );
+            }
+        }
+        for vk in NAV_KEYS {
+            assert_eq!(
+                press(vk, Gameplay),
+                stand_in_pad(&[key(vk)], VehicleSeat::None)
+            );
+        }
+        let mut keys = NavigationKeys::default();
+        let driver = VehicleSeat::Driver;
+        let w = [key(b'W')];
+        assert_eq!(keys.read(&w, driver, VehicleWheel).right_trigger, 1.);
+        assert_eq!(keys.read(&w, driver, Shop), PadState::default());
+        keys.read(&[], driver, Shop);
+        assert_eq!(keys.read(&w, driver, Shop).buttons, UP);
+        assert_eq!(keys.read(&w, driver, Gameplay), PadState::default());
+        keys.read(&[], driver, Gameplay);
+        assert_eq!(keys.read(&w, driver, Gameplay).right_trigger, 1.);
+        let left = key(VK_LEFT);
+        assert_eq!(keys.read(&[left], driver, Gameplay).buttons, LEFT);
+        assert_eq!(
+            keys.read(&[left, key(b'E')], driver, VehicleWheel).buttons,
+            LEFT | RIGHT_SHOULDER
+        );
+        keys.read(&[], driver, VehicleWheel);
+        assert_eq!(
+            keys.read(&[left], driver, VehicleWheel).buttons,
+            LEFT_SHOULDER
+        );
+        assert_eq!(keys.read(&[left], driver, Gameplay).buttons, 0);
+        let p = keys.read(&[key(b'W'), key(b'E'), key(b'A')], driver, VehicleWheel);
+        assert_eq!(
+            (p.right_trigger, p.buttons, p.left_x),
+            (1., RIGHT_SHOULDER, -1.)
+        );
+    }
+
+    #[test]
+    fn pause_and_map_keep_the_same_shoulders_and_exit() {
+        use Navigation::*;
+        for (key, button) in [
+            (b'Q', LEFT_SHOULDER),
+            (b'E', RIGHT_SHOULDER),
+            (VK_TAB, MENU),
+        ] {
+            let mut keys = NavigationKeys::default();
+            let mut read =
+                |mode, vks: &[u8]| keys.read(&held(vks), VehicleSeat::None, mode).buttons;
+            for mode in [Tabs, Map, Tabs, Map, Tabs] {
+                assert_eq!(read(mode, &[key]), button);
+            }
+            assert_eq!(read(Gameplay, &[key]), 0);
+            read(Gameplay, &[]);
+            assert_eq!(read(Tabs, &[key]), button);
+        }
+        let mut keys = NavigationKeys::default();
+        for (mode, vks) in [(Tabs, &[0xA4, VK_TAB][..]), (Map, &[VK_TAB][..])] {
+            assert_eq!(keys.read(&held(vks), VehicleSeat::None, mode).buttons, 0);
+        }
+    }
+
+    #[test]
+    fn map_exit_and_waypoint_remain_scoped() {
+        use Navigation::*;
+        let mut nav = NavigationKeys::default();
+        let mut read = |mode, keys: &[u8]| nav.read(&held(keys), VehicleSeat::None, mode).buttons;
+        for (key, action) in [(VK_TAB, MENU), (VK_RETURN, A)] {
+            read(Map, &[]);
+            assert_eq!(read(Map, &[key]), action);
+            // Tab must keep the same role across a pause/map transition.
+            assert_eq!(read(Tabs, &[key]), if key == VK_TAB { MENU } else { 0 });
+            assert_eq!(read(Gameplay, &[key]), 0);
+            read(Gameplay, &[]);
+            assert_eq!(
+                read(Gameplay, &[key]),
+                stand_in_pad(&held(&[key]), VehicleSeat::None).buttons
+            );
+            assert_eq!(read(Map, &[key]), 0);
+            read(Map, &[]);
+            assert_eq!(read(Map, &[0xA4, key]), 0);
+            assert_eq!(read(Map, &[key]), 0);
+            read(Map, &[]);
+            assert_eq!(read(Map, &[0xA5, key]), 0);
+            read(Map, &[]);
+            assert_eq!(read(Map, &[key]), action);
+        }
     }
 }

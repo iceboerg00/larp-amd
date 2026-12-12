@@ -171,6 +171,31 @@ fn mouse_and_keyboard(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) 
     if !mnk::enabled() {
         return None;
     }
+    if matches!(
+        message,
+        wm::WM_MOUSEMOVE
+            | wm::WM_LBUTTONDOWN
+            | wm::WM_LBUTTONUP
+            | wm::WM_LBUTTONDBLCLK
+            | wm::WM_RBUTTONDOWN
+            | wm::WM_RBUTTONUP
+            | wm::WM_MBUTTONDOWN
+            | wm::WM_MBUTTONUP
+            | wm::WM_XBUTTONDOWN
+            | wm::WM_XBUTTONUP
+            | wm::WM_MOUSEWHEEL
+    ) {
+        let mode = crate::mousehook::ui_mode();
+        if mode != super::gameinput::menumouse::UiMode::None {
+            // Keep release state coherent, even for a click that opened a menu.
+            if matches!(message, wm::WM_LBUTTONUP | wm::WM_RBUTTONUP | wm::WM_MBUTTONUP) {
+                mnk::on_button(message);
+            }
+            if super::gameinput::menumouse::window_message(mode, hwnd, message, wparam, lparam) {
+                return Some(0);
+            }
+        }
+    }
     match message {
         wm::WM_INPUT if mnk::mouse_captured() => {
             mnk::on_raw_input(lparam);
